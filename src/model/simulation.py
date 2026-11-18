@@ -25,6 +25,13 @@ VPP 공정 시뮬레이션 (SimPy).
   - 시간 = 거리 ÷ 속도 (+ 선반 놓기·꺼내기, AMR 적재·하역). 사람 이동은 근무시간만 소비, AMR 은 달력시간
 MOVE_TIME_MODE = "fixed" 는 기존 방식 (운반 1회 = DEFAULT_TRANSPORT_TIME, 빈손 이동 없음 — 로직 테스트용).
 
+큐·버퍼 상한 (parameters.py, None = 제한 없음 = 기존 동작과 완전히 같음)
+  - SPARE_BUILD_PLATFORMS: 출력이 끝난 플랫폼은 탈거가 끝나야 빈 플랫폼으로 돌아옴. 프린터는 빈 플랫폼을 달아야 반납
+    (없으면 Blocked). 빈 플랫폼 수 = 예비 수에서 시작하는 공용 풀 (플랫폼끼리는 바꿔 달 수 있음)
+  - WIP_LIMIT: 주문은 투입 자리(공용 토큰)를 받아야 작업 배정 시작, 완료되면 반납 (CONWIP)
+  - WASH_BUFFER_PARTS / UV_BUFFER_PARTS: 배치는 세척기 앞 선반 자리를 확보해야 탈거, UV기 앞 선반 자리를 확보해야
+    세척 시작. 자리는 로드가 설비에 들어갈 때(WASHING_START / UV_CURING_START) 반납
+
 실행 (프로젝트 최상위 폴더):  python main.py   |   python -m src.model.simulation
 """
 import math
@@ -39,7 +46,7 @@ from src.entities.batch import Batch
 from src.entities.order import make_parts
 from src.model.config import SimConfig
 from src.model.order_source import check_orders_for_config, estimate_build_time, load_orders, random_order
-from src.resources.resources import FactoryResources
+from src.resources.resources import FactoryResources, worker_home, worker_speed
 from src.scheduler import dispatch
 from src.utils.calendar import make_calendar
 from src.utils.random_utils import make_streams, sample
@@ -67,6 +74,8 @@ class SimulationResult:
     amr_trips: list = field(default_factory=list)       # (AMR, 배정, 운반 시작, 끝, 출발 방, 도착 방, 부품 수)
     amr_queue: list = field(default_factory=list)       # [AMR 요청, 배정(None=대기 중)]
     worker_home: dict = field(default_factory=dict)     # 작업자 -> 시작 위치 (Replay 용)
+    buffer_wait: list = field(default_factory=list)     # [버퍼 "wash"/"uv", 자리 대기 시작, 확보(None=대기 중)]
+    help_log: list = field(default_factory=list)        # (지원자, 지원한 역할, 시작, 끝) 다기능 작업자 지원 구간
 
 
 class VPPSimulation:
@@ -99,11 +108,27 @@ class VPPSimulation:
         self._ps_cache = {}               # (대상 종류, 이벤트, 공정) -> (공정, 상태) — 주문 Current State 갱신용
         # 이동: 작업자·AMR 의 현재 위치 ("방" = 작업 위치, "방:door" = 그 방 문 앞 복도)
         self.walking = cfg.MOVE_TIME_MODE == "distance"
-        self.worker_loc = {w: self._room(self._ROLE_HOME[role]) for role, ids in self.res.workers.items() for w in ids}
+        # 시작 위치 = 사람별 설정 (WORKER_OVERRIDES) > 역할 기본값 (WORKER_HOME) [교수 피드백 7]
+        self.worker_loc = {w: worker_home(cfg, w) for ids in self.res.workers.values() for w in ids}
         self.worker_home = dict(self.worker_loc)
+        # 다기능 작업자 지원: 대기 중인 지원 요청 [역할, 이벤트, 작업 장소] (요청 순서) · 지원 기록
+        self.help_wait = []
+        self.help_log = []
         self.amr_loc = {a: cfg.AMR_HOME + DOOR for a in self.res.amr_ids}
         self.amr_trips = []
         self.amr_queue = []
+        # 큐·버퍼 상한 (None = 없음). 프린터 용량 측정(printer_only)에서는 후공정이 없으므로 쓰지 않음
+        on = not printer_only
+        S = cfg.SPARE_BUILD_PLATFORMS
+        self.platforms = (simpy.Container(self.env, capacity=max(1, cfg.VPP_PRINTER_COUNT + S), init=S)
+                          if on and S is not None else None)              # 빈 빌드 플랫폼 (예비 수에서 시작)
+        self.wip_tokens = (simpy.Container(self.env, capacity=cfg.WIP_LIMIT, init=cfg.WIP_LIMIT)
+                           if on and cfg.WIP_LIMIT is not None else None)  # 공장 투입 자리 (CONWIP)
+        self.buffers = {name: simpy.Container(self.env, capacity=cap, init=cap)
+                        for name, cap in (("wash", cfg.WASH_BUFFER_PARTS), ("uv", cfg.UV_BUFFER_PARTS))
+                        if on and cap is not None}                         # 세척기·UV기 앞 선반 빈 자리 [부품]
+        self._held = {}                   # (버퍼, 배치 ID) -> 그 배치가 잡고 있는 선반 자리 수
+        self.buffer_wait = []
 
     # =====================================================
     # 실행
@@ -129,7 +154,7 @@ class VPPSimulation:
         return SimulationResult(cfg, self.orders, self.batches, self.log, env.now, self.cal, caps,
                                 self.res.all_units, self.resin_log, self.printed_parts, self.load_queue,
                                 self.res.workers, self.machine_phases, self.worker_queue, self.unit_jobs,
-                                self.amr_trips, self.amr_queue, self.worker_home)
+                                self.amr_trips, self.amr_queue, self.worker_home, self.buffer_wait, self.help_log)
 
     # =====================================================
     # 공통 도구
@@ -229,42 +254,109 @@ class VPPSimulation:
         ref / process: 이벤트 로그 order_id · process 열 (_log 참고).
         on_start: 첫 작업이 실제로 시작되는 순간 호출 (설비 상태 Setup 전환용 — 기록만).
         """
-        resource = getattr(self.res, res_name)
         t_req = self.env.now
         wait_rec = [res_name, t_req, None]
         self.worker_queue.append(wait_rec)
-        with resource.request() as req:
+        dest0 = self._task_locs(tasks[0][0], process)[0] if tasks else None
+        who, slot_role, slot = yield from self._acquire(res_name, dest0)
+        t_got = self.env.now
+        try:
+            for i, (task, hours) in enumerate(tasks):
+                if callable(hours):                               # 사람 속도에 따라 달라지는 이동 (운반)
+                    hours = hours(who)
+                a, b = self._task_locs(task, process)
+                walked = yield from self._walk_to(who, slot_role, a, t_req if wait_rec[2] is None else None)
+                if walked is not None and wait_rec[2] is None:
+                    wait_rec[2] = walked                          # 대기 = 요청 -> 이 작업자가 움직이기 시작
+                yield from self.cal.wait_open(self.env)          # 근무시간이 될 때까지 대기한 뒤 기록
+                start = self.env.now
+                wait = 0.0
+                if wait_rec[2] is None:
+                    wait_rec[2] = start
+                    wait = start - t_req                         # 자원 대기 + 근무시간 대기
+                self._log(start, entity_type, entity_id, f"{task}_START", who,
+                          f"wait={wait:.2f}h" if wait > 1e-9 else "", ref, process)
+                if i == 0 and on_start is not None:
+                    on_start()
+                yield from self.cal.delay(self.env, hours)
+                self._log(self.env.now, entity_type, entity_id, f"{task}_END", who, "", ref, process)
+                # 점유는 그 사람 역할 자리로 기록 (지원자는 자기 역할 자리를 비우고 왔으므로 자기 역할 가동률에 포함)
+                self.log.add_busy(slot_role, start, self.env.now, hours)
+                self.log.add_person_busy(who, slot_role, start, self.env.now, hours)
+                if self.walking and b is not None:
+                    self.worker_loc[who] = b
+        finally:
+            self._release(who, slot_role, slot, res_name, t_got)
+
+    # ---- 작업자 확보 · 반납 (다기능 작업자 지원 포함)
+    def _acquire(self, res_name, dest):
+        """
+        역할 res_name 의 작업자 1명 확보 -> (작업자, 자리 역할, 자리 요청).
+          - 기본: 역할 대기열(FIFO)에서 자리를 받고, 빈 사람 중 dest 에 가장 가까운 사람
+          - 다기능 작업자 [교수 피드백 7]: 자리가 없어 기다려야 할 때, 이 역할을 지원할 수 있는 다른 역할 사람이
+            한가하면(자기 역할 대기열 비어 있음) 그 사람이 대신 맡음. 둘 중 먼저 되는 쪽 (비선점: 일을 끝까지 함)
+          지원자가 설정되지 않은 역할은 기존 방식과 완전히 같음.
+          - Pooled: 모든 일이 한 줄(먼저 온 순서)로 기다리고, 그 일을 할 줄 아는 빈 사람 중 가장 가까운 사람이 맡음.
+            자리는 그 사람의 주 역할 자리로 기록 (역할별 가동률 = 주 역할이 같은 사람들의 가동률)
+        """
+        if self.res.pooled:                                          # Pooled: 역할 대기열 없이 할 줄 아는 사람 누구나
+            ask = self.env.event()
+            self.help_wait.append([res_name, ask, dest])
+            self._offer_help()
+            yield ask
+            return ask.value
+        resource = getattr(self.res, res_name)
+        req = resource.request()
+        if not req.triggered and self.res.helpers.get(res_name):
+            ask = self.env.event()
+            self.help_wait.append([res_name, ask, dest])
+            self._offer_help()
+            yield req | ask
+            if req.triggered:                                         # 자기 역할 자리를 받음 -> 지원 요청 취소
+                self._cancel_help(ask)
+            else:                                                     # 지원자가 먼저 -> 역할 대기열에서 빠짐
+                req.cancel()
+                return ask.value
+        else:
             yield req
-            dest0 = self._task_locs(tasks[0][0], process)[0] if tasks else None
-            who = self.res.take_worker(res_name, self._nearest(dest0))
-            try:
-                for i, (task, hours) in enumerate(tasks):
-                    a, b = self._task_locs(task, process)
-                    walked = yield from self._walk_to(who, res_name, a, t_req if wait_rec[2] is None else None)
-                    if walked is not None and wait_rec[2] is None:
-                        wait_rec[2] = walked                          # 대기 = 요청 -> 이 작업자가 움직이기 시작
-                    yield from self.cal.wait_open(self.env)          # 근무시간이 될 때까지 대기한 뒤 기록
-                    start = self.env.now
-                    wait = 0.0
-                    if wait_rec[2] is None:
-                        wait_rec[2] = start
-                        wait = start - t_req                         # 자원 대기 + 근무시간 대기
-                    self._log(start, entity_type, entity_id, f"{task}_START", who,
-                              f"wait={wait:.2f}h" if wait > 1e-9 else "", ref, process)
-                    if i == 0 and on_start is not None:
-                        on_start()
-                    yield from self.cal.delay(self.env, hours)
-                    self._log(self.env.now, entity_type, entity_id, f"{task}_END", who, "", ref, process)
-                    self.log.add_busy(res_name, start, self.env.now, hours)
-                    self.log.add_person_busy(who, res_name, start, self.env.now, hours)
-                    if self.walking and b is not None:
-                        self.worker_loc[who] = b
-            finally:
-                self.res.release_worker(res_name, who)
+        return self.res.take_worker(res_name, self._nearest(dest)), res_name, req
+
+    def _release(self, who, slot_role, slot, res_name=None, t_got=None):
+        """작업자 반납 (자리 역할의 빈 사람 + 자리). 지원이었으면 기록하고, 다른 지원 요청에 기회를 줌."""
+        self.res.release_worker(slot_role, who)
+        getattr(self.res, slot_role).release(slot)
+        if res_name is not None and slot_role != res_name:
+            self.help_log.append((who, res_name, t_got, self.env.now))
+        if self.help_wait:
+            self._offer_help()
+
+    def _offer_help(self):
+        """
+        대기 중인 요청(먼저 온 순서)마다 지금 한가한 사람 중 작업 장소에 가장 가까운 사람을 붙임.
+        cross = 다른 역할 지원자 / pooled = 그 일을 할 줄 아는 모든 사람 (같은 거리면 명단 순서).
+        """
+        for rec in list(self.help_wait):
+            role, ask, dest = rec
+            free = [w for w in self.res.helpers[role] if self.res.can_help(w)]
+            if not free:
+                continue
+            near = self._nearest(dest)
+            order = self.res.helpers[role]
+            w = min(free, key=lambda h: ((near(h) if near else 0.0), order.index(h)))
+            slot_role, slot = self.res.take_helper(w)
+            self.help_wait.remove(rec)
+            ask.succeed((w, slot_role, slot))
+
+    def _cancel_help(self, ask):
+        """지원 요청 취소. 이미 지원자가 붙었으면 (같은 순간 자기 역할 자리도 남) 지원자를 돌려보냄."""
+        for rec in self.help_wait:
+            if rec[1] is ask:
+                self.help_wait.remove(rec)
+                return
+        if ask.triggered:
+            self._release(*ask.value)
 
     # ---- 위치 · 거리 · 이동
-    _ROLE_HOME = {"job_assignment_workers": "Job Assignment", "post_process_workers": "Support Removal",
-                  "quality_inspectors": "Inspection", "packers": "Packaging", "printer_operators": "VPP Build"}
     # AMR 모드에서 출발 방 작업 위치 -> 문 앞 선반까지 들고 나오는 사람 (보내는 쪽). 받는 쪽은 기존 규칙 그대로
     _SENDER = {"1_PRINT_TO_REMOVAL": "post_process_workers", "2_TO_WASHING": "post_process_workers",
                "3_TO_UV": "post_process_workers", "4_TO_SUPPORT": "post_process_workers",
@@ -287,6 +379,14 @@ class VPPSimulation:
     @staticmethod
     def _hours(meters, speed):
         return meters / speed / 3600.0
+
+    def _speed(self, who, base):
+        """작업자 who 의 이동 속도 [m/s] = 기본 속도 × 사람별 배율 (WORKER_OVERRIDES 의 speed, 기본 1.0)."""
+        return base * worker_speed(self.cfg, who)
+
+    def _carry_time(self, meters, extra=0.0):
+        """짐 들고 meters 이동 + extra [h]. 누가 맡을지 정해진 뒤 그 사람 속도로 계산 (_work 가 호출)."""
+        return lambda who: self._hours(meters, self._speed(who, self.cfg.CARRY_SPEED_M_S)) + extra
 
     def _task_locs(self, task, process=None):
         """작업 (시작 위치, 끝 위치). 실물 없는 단계(Virtual)는 (None, None)."""
@@ -315,7 +415,7 @@ class VPPSimulation:
             return None
         yield from self.cal.wait_open(self.env)
         start = self.env.now
-        hours = self._hours(self._dist(here, dest), self.cfg.WALK_SPEED_M_S)
+        hours = self._hours(self._dist(here, dest), self._speed(who, self.cfg.WALK_SPEED_M_S))
         wait = start - t_req if t_req is not None else 0.0
         self._log(start, "WORKER", who, "WALK_START", who, f"{here}->{dest}" + (f" wait={wait:.2f}h" if wait > 1e-9 else ""))
         yield from self.cal.delay(self.env, hours)
@@ -341,15 +441,17 @@ class VPPSimulation:
             if c.MOVE_TIME_MODE == "fixed":
                 hours = self._t(c.DEFAULT_TRANSPORT_TIME, "transport")
             else:
-                hours = self._hours(self._dist(*self._task_locs(task)), c.CARRY_SPEED_M_S)
+                hours = self._carry_time(self._dist(*self._task_locs(task)))
             yield from self._work(res_name, [(task, hours)] + then, entity_type, entity_id, ref)
             return
-        carry = self._hours(c.ROOM_DEPTH_M, c.CARRY_SPEED_M_S)          # 작업 위치 <-> 문 앞 선반
+        # 작업 위치 <-> 문 앞 선반 (방 깊이) 을 짐 들고 이동 + 선반 놓기/꺼내기. 이동 부분은 맡은 사람 속도로 계산
         yield from self._work(self._SENDER[segment],
-                              [(f"HANDOFF_{segment}", carry + self._t(c.SHELF_HANDLING_TIME, "transport"))],
+                              [(f"HANDOFF_{segment}",
+                                self._carry_time(c.ROOM_DEPTH_M, self._t(c.SHELF_HANDLING_TIME, "transport")))],
                               entity_type, entity_id, ref)
         yield from self._amr_carry(segment, entity_type, entity_id, ref)
-        yield from self._work(res_name, [(f"RECEIVE_{segment}", self._t(c.SHELF_HANDLING_TIME, "transport") + carry)]
+        yield from self._work(res_name, [(f"RECEIVE_{segment}",
+                                          self._carry_time(c.ROOM_DEPTH_M, self._t(c.SHELF_HANDLING_TIME, "transport")))]
                               + then, entity_type, entity_id, ref)
 
     def _amr_carry(self, segment, entity_type, entity_id, ref):
@@ -455,6 +557,15 @@ class VPPSimulation:
         o.estimated_build_time = estimate_build_time(o.height_mm, self.cfg)   # 명세서 4절 Estimated Build Time
         self._log(self.env.now, "ORDER", o.order_id, "ORDER_RECEIVED", "",
                   f"qty={o.quantity} material={o.material} due={o.due_date:.4f} priority={o.priority}", o)
+        if self.wip_tokens is not None:                     # WIP 상한: 투입 자리를 받아야 작업 배정 시작
+            if self.wip_tokens.level < 1:
+                t_q = self.env.now
+                self._log(t_q, "ORDER", o.order_id, "ORDER_RELEASE_QUEUE_ENTER", "", f"wip_limit={self.cfg.WIP_LIMIT}", o)
+                yield self.wip_tokens.get(1)
+                self._log(self.env.now, "ORDER", o.order_id, "ORDER_RELEASED", "", f"wait={self.env.now - t_q:.2f}h", o)
+            else:
+                yield self.wip_tokens.get(1)
+        o.released_time = self.env.now
         if not self.printer_only:     # 프린터 용량 측정 시에는 JA 를 건너뜀 (JA 가 병목이 되어 용량을 과소 측정하지 않도록)
             yield from self._work("job_assignment_workers",
                                   [("JOB_ASSIGNMENT", self._t(self.cfg.JOB_ASSIGNMENT_TIME))], "ORDER", o.order_id, o)
@@ -553,35 +664,43 @@ class VPPSimulation:
         self._request_seq += 1
         t_req = env.now
         self._log(env.now, "BATCH", b.batch_id, "PRINTER_QUEUE_ENTER", "vpp_printers", "", b)
-        with self.res.vpp_printers.request(priority=self._priority(b)) as req:
-            yield req
-            unit = yield from self._get_unit("vpp_printers", b.batch_id)
-            b.print_start, b.printer = env.now, unit.name
-            self._log(env.now, "BATCH", b.batch_id, "VPP_BUILD_START", unit.name,
-                      f"build={b.build_time:.2f}h wait={env.now - t_req:.2f}h", b)
-            # 장비 상태: 셋업(Setup) -> 층 출력(Running). 출력 대기는 기존대로 한 번 (총 시간·이벤트 순서 불변),
-            # Setup -> Running 경계는 구간 기록에 넣고, 이벤트 로그에는 기록 전용 프로세스가 남김.
-            attended = c.USE_WORK_CALENDAR and not c.PRINTER_UNATTENDED
-            run_at = self.cal.add_work_hours(env.now, b.setup_time) if attended else env.now + b.setup_time
-            if b.setup_time > 0:
-                self._phase(unit, "Setup", b.batch_id)
-                if self.log.active:
-                    env.process(self._log_later(run_at - env.now, unit, "RUNNING_START", b.batch_id))
-            else:
-                self._phase(unit, "Running", b.batch_id)
-            self._record_print(b)
-            if attended:
-                yield from self.cal.delay(env, b.build_time)
-            else:
-                yield env.timeout(b.build_time)
-            b.print_end = env.now
-            unit.cum_op += b.build_time
-            self._phase(unit, "Running", log=False, t=run_at)
+        # 프린터 자리(req)는 보통 출력이 끝나면 바로 반납. 예비 플랫폼 상한이 있으면 빈 플랫폼을 달 때까지
+        # _release_printer 가 들고 있다가 반납 (그동안 프린터 Blocked)
+        req = self.res.vpp_printers.request(priority=self._priority(b))
+        yield req
+        unit = yield from self._get_unit("vpp_printers", b.batch_id)
+        b.print_start, b.printer = env.now, unit.name
+        self._log(env.now, "BATCH", b.batch_id, "VPP_BUILD_START", unit.name,
+                  f"build={b.build_time:.2f}h wait={env.now - t_req:.2f}h", b)
+        # 장비 상태: 셋업(Setup) -> 층 출력(Running). 출력 대기는 기존대로 한 번 (총 시간·이벤트 순서 불변),
+        # Setup -> Running 경계는 구간 기록에 넣고, 이벤트 로그에는 기록 전용 프로세스가 남김.
+        attended = c.USE_WORK_CALENDAR and not c.PRINTER_UNATTENDED
+        run_at = self.cal.add_work_hours(env.now, b.setup_time) if attended else env.now + b.setup_time
+        if b.setup_time > 0:
+            self._phase(unit, "Setup", b.batch_id)
+            if self.log.active:
+                env.process(self._log_later(run_at - env.now, unit, "RUNNING_START", b.batch_id))
+        else:
+            self._phase(unit, "Running", b.batch_id)
+        self._record_print(b)
+        if attended:
+            yield from self.cal.delay(env, b.build_time)
+        else:
+            yield env.timeout(b.build_time)
+        b.print_end = env.now
+        unit.cum_op += b.build_time
+        self._phase(unit, "Running", log=False, t=run_at)
+        hold = self.platforms is not None
+        if not hold:
             self._phase(unit, "Idle", b.batch_id)
             self.res.printer_pool.put(unit)
-            self._log(env.now, "BATCH", b.batch_id, "VPP_BUILD_END", unit.name, "", b)
-            self.log.add_busy("vpp_printers", b.print_start, b.print_end, b.build_time)
-            self.unit_jobs.append((unit.name, b.print_start, b.print_end, b.n_parts))
+        self._log(env.now, "BATCH", b.batch_id, "VPP_BUILD_END", unit.name, "", b)
+        self.log.add_busy("vpp_printers", b.print_start, b.print_end, b.build_time)
+        self.unit_jobs.append((unit.name, b.print_start, b.print_end, b.n_parts))
+        if hold:
+            env.process(self._release_printer(unit, req, b))
+        else:
+            self.res.vpp_printers.release(req)
         if self.printer_only:
             return
 
@@ -592,14 +711,20 @@ class VPPSimulation:
             else:
                 good.append(p)
         if not good:
+            if self.platforms is not None:                      # 전부 실패: 비울 부품이 없어 플랫폼 바로 빈 플랫폼으로
+                self.platforms.put(1)
             return
 
-        # ---- ① 이동 + Part Removal (한 번의 점유)
+        # ---- 세척기 앞 선반 자리 확보 (상한이 있을 때) -> ① 이동 + Part Removal (한 번의 점유) -> 플랫폼 비워짐
+        yield from self._reserve("wash", b, len(good))
         removal = self._t(c.PART_REMOVAL_TIME) + sum(self._t(c.PART_REMOVAL_TIME_PER_PART) for _ in good)
         yield from self._transport("post_process_workers", "BATCH", b.batch_id, "1_PRINT_TO_REMOVAL", good,
                                    then=[("PART_REMOVAL", removal)])
+        if self.platforms is not None:
+            self.platforms.put(1)
 
-        # ---- 세척 / UV (로드 단위)
+        # ---- 세척 / UV (로드 단위). UV기 앞 선반 자리를 확보해야 세척 시작 (상한이 있을 때)
+        yield from self._reserve("uv", b, len(good))
         yield from self._machine_stage(b, good, "washing_machines", c.WASHING_LOAD_CAPACITY,
                                        c.WASHING_TIME, "WASHING", "W", "2_TO_WASHING")
         yield from self._machine_stage(b, good, "uv_curing_machines", c.UV_CURING_LOAD_CAPACITY,
@@ -629,13 +754,50 @@ class VPPSimulation:
                 passed.append(p)
         if not passed:
             return
-        packer = "quality_inspectors" if self.res.packers is None else "packers"   # 받는 쪽(포장 담당)이 이동
+        # 포장 담당이 있으면(주 역할 포장원, 또는 Pooled 에서 포장 기술 보유자) 포장 담당, 없으면 검사원 겸직
+        has_packer = self.res.can_do("packers")
+        packer = "packers" if has_packer else "quality_inspectors"   # 받는 쪽(포장 담당)이 이동
         yield from self._transport(packer, "BATCH", b.batch_id, "6_TO_PACKING", passed)
         for p in passed:
-            if self.res.packers is None:
+            if not has_packer:
                 yield from self._pack(p, packer)                 # 검사원 겸직: 차례로 포장
             else:
                 self.env.process(self._pack(p, packer))          # 포장 담당: 부품별 병렬 요청
+
+    # ---- 큐·버퍼 상한 (parameters.py 의 SPARE_BUILD_PLATFORMS · WASH/UV_BUFFER_PARTS)
+    def _release_printer(self, unit, req, b):
+        """출력이 끝난 프린터: 빈 빌드 플랫폼을 달아야 다음 출력 가능. 빈 플랫폼이 없으면 그때까지 Blocked."""
+        if self.platforms.level < 1:
+            self._phase(unit, "Blocked", b.batch_id)
+        yield self.platforms.get(1)
+        self._phase(unit, "Idle", b.batch_id)
+        self.res.printer_pool.put(unit)
+        self.res.vpp_printers.release(req)
+
+    def _reserve(self, name, b, n):
+        """배치 b 가 버퍼(wash/uv) 선반 자리 n 개를 확보 (용량보다 많으면 용량만큼 — 교착 방지). 상한 없으면 바로 통과."""
+        buf = self.buffers.get(name)
+        if buf is None:
+            return
+        k = min(n, buf.capacity)
+        if buf.level < k:
+            rec = [name, self.env.now, None]
+            self.buffer_wait.append(rec)
+            self._log(self.env.now, "BATCH", b.batch_id, f"{name.upper()}_BUFFER_FULL", "",
+                      f"need={k} free={buf.level:g}", b)
+            yield buf.get(k)
+            rec[2] = self.env.now
+        else:
+            yield buf.get(k)
+        self._held[(name, b.batch_id)] = k
+
+    def _unreserve(self, name, b, n):
+        """로드가 설비에 들어가면 그만큼 선반 자리 반납 (배치가 잡은 자리 안에서)."""
+        buf, key = self.buffers.get(name), (name, b.batch_id)
+        give = min(n, self._held.get(key, 0))
+        if buf is not None and give:
+            buf.put(give)
+            self._held[key] -= give
 
     def _record_print(self, b):
         """출력 시작 시점 기록: 출력 부품(재출력 비중), 레진 소모 [공통3]."""
@@ -676,6 +838,7 @@ class VPPSimulation:
             wait_rec[2] = start
             self._log(start, "LOAD", load_id, f"{task}_START", unit.name,
                       "parts=" + ",".join(p.part_id for p in load) if self.log.active else "", load)
+            self._unreserve("wash" if machine == "washing_machines" else "uv", b, len(load))   # 선반 -> 설비 안
             setup = lambda: self._phase(unit, "Setup", load_id)          # 적재·인출 작업이 실제로 시작될 때
             if handling > 0:
                 yield from self._work("post_process_workers", [("LOADING", handling / 2)], "LOAD", load_id,
@@ -703,28 +866,27 @@ class VPPSimulation:
         t_req = env.now
         wait_rec = ["quality_inspectors", t_req, None]
         self.worker_queue.append(wait_rec)
-        with self.res.quality_inspectors.request() as req:
-            yield req
-            room = self._room("Inspection")
-            who = self.res.take_worker("quality_inspectors", self._nearest(room))
-            try:
-                walked = yield from self._walk_to(who, "quality_inspectors", room, t_req)
-                wait_rec[2] = walked
-                yield from self.cal.wait_open(env)               # 근무시간이 될 때까지 대기한 뒤 기록
-                start = env.now
-                wait = 0.0
-                if wait_rec[2] is None:
-                    wait_rec[2], wait = start, start - t_req
-                self._log(start, "PART", p.part_id, "INSPECTION_START", who,
-                          f"wait={wait:.2f}h" if wait > 1e-9 else "", p)
-                d = self._t(c.INSPECTION_TIME)
-                yield from self.cal.delay(env, d)
-                defect = c.INSPECTION_FAILURE_RATE > 0 and self.rng["quality"].random() < c.INSPECTION_FAILURE_RATE
-                self._log(env.now, "PART", p.part_id, "INSPECTION_END", who, "FAIL" if defect else "PASS", p)
-                self.log.add_busy("quality_inspectors", start, env.now, d)
-                self.log.add_person_busy(who, "quality_inspectors", start, env.now, d)
-            finally:
-                self.res.release_worker("quality_inspectors", who)
+        room = self._room("Inspection")
+        who, slot_role, slot = yield from self._acquire("quality_inspectors", room)
+        t_got = env.now
+        try:
+            walked = yield from self._walk_to(who, slot_role, room, t_req)
+            wait_rec[2] = walked
+            yield from self.cal.wait_open(env)               # 근무시간이 될 때까지 대기한 뒤 기록
+            start = env.now
+            wait = 0.0
+            if wait_rec[2] is None:
+                wait_rec[2], wait = start, start - t_req
+            self._log(start, "PART", p.part_id, "INSPECTION_START", who,
+                      f"wait={wait:.2f}h" if wait > 1e-9 else "", p)
+            d = self._t(c.INSPECTION_TIME)
+            yield from self.cal.delay(env, d)
+            defect = c.INSPECTION_FAILURE_RATE > 0 and self.rng["quality"].random() < c.INSPECTION_FAILURE_RATE
+            self._log(env.now, "PART", p.part_id, "INSPECTION_END", who, "FAIL" if defect else "PASS", p)
+            self.log.add_busy(slot_role, start, env.now, d)
+            self.log.add_person_busy(who, slot_role, start, env.now, d)
+        finally:
+            self._release(who, slot_role, slot, "quality_inspectors", t_got)
         if defect:
             self._reject(p, "INSPECTION_FAILED")
         return not defect
@@ -771,6 +933,8 @@ class VPPSimulation:
         if o.is_done and o.completed_time is None:
             o.completed_time = self.env.now
             self._log(self.env.now, "ORDER", o.order_id, "ORDER_COMPLETED", "", o.status, o, process)
+            if self.wip_tokens is not None:                     # WIP 상한: 투입 자리 반납
+                self.wip_tokens.put(1)
             self._n_done += 1
             if self.cfg.ORDER_SOURCE == "csv" and self._n_done == len(self.orders) \
                     and not self.all_done.triggered:

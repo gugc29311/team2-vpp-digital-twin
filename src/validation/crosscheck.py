@@ -20,12 +20,74 @@ from collections import Counter
 
 from src.analysis.event_schema import route_parts
 from src.analysis.kpi import kpis, measure_start
-from src.resources.resources import role_of
+from src.resources.resources import role_of, worker_speed
 from src.utils.random_utils import mean, std
 from src.validation.invariants import check
 from src.validation.locations import DOOR, amr_tasks, order_jumps, room_of, worker_jumps, worker_tasks
 
 EPS = 1e-6
+
+
+# ---------------------------------------------------------------- 큐·버퍼 상한 (설정했을 때만 행 추가)
+def _peak(intervals):
+    """동시에 열린 구간 수 최대 (같은 시각이면 끝을 먼저, 이벤트 로그 반올림에 맞춰 6자리)."""
+    ev = sorted([(round(s, 6), 1) for s, e in intervals] + [(round(e, 6), -1) for s, e in intervals])
+    cur = peak = 0
+    for _, d in ev:
+        cur += d
+        peak = max(peak, cur)
+    return peak
+
+
+def _first_times(res, event):
+    """주문별 그 이벤트가 처음 일어난 시각 (배치·로드 이벤트는 order_id 에 주문 목록)."""
+    out = {}
+    for e in res.log.events:
+        if e.event == event:
+            for o in filter(None, e.order_id.split(";")):
+                out.setdefault(o, e.sim_time)
+    return out
+
+
+def _limit_rows(res, k):
+    """예비 플랫폼 · WIP · 세척/UV 선반 상한을 실제로 넘지 않았는지 (상한이 없으면 행 없음 = 기존 표 그대로)."""
+    cfg, rows, end = res.cfg, [], res.end_time
+    S = cfg.SPARE_BUILD_PLATFORMS
+    if S is not None:
+        rem = {e.entity_id: e.sim_time for e in res.log.events if e.event == "PART_REMOVAL_END"}
+        failed = {e.entity_id for e in res.log.events if e.event == "PRINT_FAILED"}
+        iv = []
+        for b in res.batches:
+            if b.print_start is None:
+                continue
+            if b.batch_id in rem:
+                stop = rem[b.batch_id]
+            elif b.print_end is not None and all(p.part_id in failed for p in b.parts):
+                stop = b.print_end                                  # 전부 출력 실패: 비울 부품 없음
+            else:
+                stop = end                                          # 아직 플랫폼 위 (종료 시점)
+            iv.append((b.print_start, stop))
+        cap, peak = cfg.VPP_PRINTER_COUNT + S, _peak(iv)
+        rows.append(_row("사용 중 빌드 플랫폼 <= 프린터 + 예비", f"<= {cap}개", f"최대 {peak}개", len(iv),
+                         "OK" if peak <= cap else "확인 필요", "출력 시작 ~ 탈거 끝 동시 개수"))
+        rows.append(_row("프린터 Blocked (빈 플랫폼 대기)", f"예비 {S}개", f"{k['printer_blocked_h_per_week']:.1f}h/주",
+                         len(iv), "참고", "출력이 끝났지만 빈 플랫폼이 없어 멈춘 시간 (프린터 합)"))
+    if cfg.WIP_LIMIT is not None:
+        peak = _peak([(o.released_time, o.completed_time if o.completed_time is not None else end)
+                      for o in res.orders if o.released_time is not None])
+        rows.append(_row("공장 투입 주문 <= WIP 상한", f"<= {cfg.WIP_LIMIT}건", f"최대 {peak}건", len(res.orders),
+                         "OK" if peak <= cfg.WIP_LIMIT else "확인 필요", "투입 ~ 완료 동시 주문 수 (CONWIP)"))
+    for key, label, a, b in (("WASH_BUFFER_PARTS", "세척기 앞 선반 부품", "PART_REMOVAL_START", "WASHING_START"),
+                             ("UV_BUFFER_PARTS", "UV기 앞 선반 부품", "WASHING_END", "UV_CURING_START")):
+        cap = cfg.values.get(key)
+        if cap is None:
+            continue
+        s, e = _first_times(res, a), _first_times(res, b)
+        peak = _peak([(s[o], e[o]) for o in e if o in s])
+        limit = max(cap, max((b_.n_parts for b_ in res.batches), default=0))   # 배치가 용량보다 크면 그 배치는 통째로
+        rows.append(_row(f"{label} <= 용량", f"<= {cap}개", f"최대 {peak}개", len(e),
+                         "OK" if peak <= limit else "확인 필요", "선반 위 동시 부품 수 (용량보다 큰 배치는 그 크기까지 허용)"))
+    return rows
 # 사람 작업(이벤트 이름) -> 작업시간 설정 키. 작업 1건 = START~END 근무시간
 TASK_TIMES = (("JOB_ASSIGNMENT", "JOB_ASSIGNMENT_TIME", "작업 배정 시간 (주문당)"),
               ("SUPPORT_REMOVAL", "SUPPORT_REMOVAL_TIME", "서포트 제거 시간 (부품당)"),
@@ -94,15 +156,19 @@ def _move_rows(res, t0):
         if e is None or s < t0 or a == b:
             continue
         d = _distance(cfg, a, b)
+        f = worker_speed(cfg, w)                                 # 사람별 속도 배율 (기본 1.0)
         if task == "WALK":
-            exp, tol = d / cfg.WALK_SPEED_M_S / 3600, tol_s
+            exp, tol = d / (cfg.WALK_SPEED_M_S * f) / 3600, tol_s
         elif task.startswith(("HANDOFF_", "RECEIVE_")):
-            exp, tol = d / cfg.CARRY_SPEED_M_S / 3600 + shelf_m, tol_s + 3 * shelf_sd
+            exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600 + shelf_m, tol_s + 3 * shelf_sd
         else:                                                    # 사람이 직접 운반 (worker 모드)
-            exp, tol = d / cfg.CARRY_SPEED_M_S / 3600, tol_s
+            exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600, tol_s
         n += 1
         bad += abs(cal.work_hours(s, e) - exp) > tol
-    rows = [_row("작업자 이동시간 = 거리 ÷ 속도", f"걷기 {cfg.WALK_SPEED_M_S} m/s · 짐 {cfg.CARRY_SPEED_M_S} m/s",
+    custom = ", ".join(f"{w} ×{o['speed']:g}" for w, o in sorted(cfg.WORKER_OVERRIDES.items())
+                       if o and o.get("speed", 1.0) != 1.0)
+    rows = [_row("작업자 이동시간 = 거리 ÷ 속도", f"걷기 {cfg.WALK_SPEED_M_S} m/s · 짐 {cfg.CARRY_SPEED_M_S} m/s"
+                 + (f" (사람별 배율 {custom})" if custom else ""),
                  f"불일치 {bad}건 / {n}건", n, "OK" if bad == 0 else "확인 필요",
                  "이동마다 (방 깊이 + 문 사이 거리) ÷ 속도, 0.01초 이내")]
     if cfg.TRANSPORT_ENABLED and cfg.TRANSPORT_MODE == "amr":
@@ -242,6 +308,7 @@ def cross_checks(res):
     rows.append(_row("불변식 위반 (용량·순서·근무시간 등)", "0건", f"{len(viol)}건", len(viol),
                      "OK" if not viol else "확인 필요", "invariants.check"))
     k = kpis(res)
+    rows += _limit_rows(res, k)
     if not math.isnan(k["wip_little"]) and k["wip_little"] > 0:
         rel = abs(k["wip_mean"] - k["wip_little"]) / k["wip_little"]
         short = cal.work_hours(t0, t1) < 4 * cal.hours_per_week

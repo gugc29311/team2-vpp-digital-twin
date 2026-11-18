@@ -235,7 +235,7 @@ def test_human_starts_are_in_work_hours(run_logic, packers):
 
 # ---------------------------------------------------------------- 이벤트 로그 컬럼 [명세서 10절]
 STATES = {"Waiting", "Processing", "Moving", "Failed", "Scrapped", "Done",                 # 주문·부품·배치·로드
-          "Idle", "Setup", "Running", "Down", "Maintenance"}                                # 설비 (Waiting 공통)
+          "Idle", "Setup", "Running", "Blocked", "Down", "Maintenance"}                     # 설비 (Waiting 공통)
 ALL_EVENTS = dict(INSPECTION_FAILURE_RATE=0.3, PRINT_FAILURE_RATE=0.1, REWORK_ENABLED=True, RANDOM_SEED=3,
                   CLEANING_LIQUID_CHANGE_EVERY_LOADS=2, CLEANING_LIQUID_CHANGE_TIME=("const", 0.25, "h"),
                   LOAD_HANDLING_TIME=("const", 0.2, "h"), BREAKDOWN_ENABLED=True,
@@ -245,7 +245,9 @@ ALL_EVENTS = dict(INSPECTION_FAILURE_RATE=0.3, PRINT_FAILURE_RATE=0.1, REWORK_EN
 
 
 @pytest.mark.parametrize("extra", [{}, ALL_EVENTS, dict(PACKER_COUNT=1, USE_WORK_CALENDAR=True),
-                                   dict(REWORK_ENABLED=False, INSPECTION_FAILURE_RATE=0.3, RANDOM_SEED=3)])
+                                   dict(REWORK_ENABLED=False, INSPECTION_FAILURE_RATE=0.3, RANDOM_SEED=3),
+                                   dict(ALL_EVENTS, SPARE_BUILD_PLATFORMS=0, WIP_LIMIT=4,       # 큐·버퍼 상한 이벤트
+                                        WASH_BUFFER_PARTS=4, UV_BUFFER_PARTS=4)])
 def test_every_event_has_process_location_state(run_logic, extra):
     from src.analysis.event_schema import PROCESSES
     res = run_logic(**extra)

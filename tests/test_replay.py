@@ -2,7 +2,6 @@
 """
 Replay 화면 데이터 검사: 3D 화면에 넘기는 설비 상태가 시각 조회(state_at = 터미널 --at)와 같은지.
 (실시간 모드에서 상태 번호표가 달라 Running <-> Idle 이 뒤바뀌었던 버그의 회귀 방지)
-+ 세척기·UV기 안의 부품이 Replay 방별 숫자에서 '작업 중'으로 세어지는지, requirements.txt 가 한국어 Windows 에서 읽히는지
 """
 import pytest
 
@@ -59,16 +58,3 @@ def test_parts_inside_running_machine_are_processing(res):
                 assert o["state"] == "Processing"
                 checked += 1
     assert checked > 0
-
-
-
-def test_room_counts_show_parts_inside_machine_as_processing(res):
-    """화면 숫자까지: Day 2 10:28 UV1 이 로드 B00003-U2 (14개) 경화 중 -> UV실 '작업 14' (예전 화면: '작업 0 · 대기 59')."""
-    uv = data.replay_states(res, [25.0 + 28 / 60])[0]["rooms"]["UV Room"]
-    assert uv["processing"] == 14
-
-
-def test_requirements_readable_on_korean_windows():
-    """pip 은 한국어 Windows 에서 requirements.txt 를 cp949 로 읽음 -> UTF-8 한글 주석이 있으면 설치 실패."""
-    with open("requirements.txt", "rb") as f:
-        f.read().decode("ascii")

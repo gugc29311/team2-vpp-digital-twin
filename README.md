@@ -1,43 +1,68 @@
 # Team 2 VPP Digital Twin
 
 VPP(Vat Photopolymerization) 공정 SimPy 시뮬레이션. ㈜링크솔루션 연계 캡스톤디자인.
+현재 버전 **v0.2.0** (변경 내역: [CHANGELOG.md](CHANGELOG.md)). 모든 공정 값은 **가정값**(기업 인터뷰 확인 전).
 
-현재 버전 **v0.1.2** (변경 내역: [CHANGELOG.md](CHANGELOG.md)).
-대시보드(고객용 요약 / 개발자용 검증 · 2D/3D Factory Replay)는 아래 [대시보드](#대시보드) 참고.
-
-## 실행 (프로젝트 최상위 폴더에서. `main.py` 는 어느 폴더에서 실행해도 됨)
+## 실행 (반드시 프로젝트 최상위 폴더에서)
 
 ```bash
 pip install -r requirements.txt
 python main.py                                  # data/sample_orders.csv 10건으로 공정 통과 확인 (추적 출력)
-python main.py --mode random                    # Normal 시나리오 1회 (5주 워밍업 + 100주, 약 20초)
+python main.py --mode random                    # Normal 시나리오 1회 (5주 워밍업 + 100주, PC 에 따라 1~2분)
 python main.py --mode random --scenario "High Demand"
-python main.py --mode random --reps 30          # 30회 독립 반복 + 95% CI (병렬, 8코어 약 1분 · 4코어 약 8분)
+python main.py --mode random --reps 30          # 30회 독립 반복 + 95% CI (병렬, 대략 단일 실행 × 30 ÷ 코어 수)
 python main.py --mode random --weeks 2 --keep-events   # 2주만 실행 + 이벤트 로그 저장
 python main.py --preset "Rush Order" --reps 30  # 실험 프리셋: Normal λ + 긴급 비율 30% (가정값)
+python main.py --preset "With Limits"           # 실험 프리셋: Normal + 큐·버퍼 상한 추천값 (가정값)
 python main.py --quiet --at "Day 2 10:00"       # 시각 조회: 그 시각의 주문 위치·설비 상태·작업자·대기열 (csv 또는 --keep-events)
 python main.py --quiet --trace O001             # 주문 1건 전체 이벤트 추적 (명세서 14절 Level 2)
-python -m streamlit run dashboard/app.py        # 대시보드 (사이드바: 고객용 요약 / 개발자용 검증, http://localhost:8501)
 python -m src.analysis.capacity                 # 프린터 유효 처리용량 재측정 (설비·캘린더·고장 설정 변경 시)
-python -m pytest                                # 로직 테스트 (수십 초 이내)
+python -m src.experiments.queue_limits          # 큐·버퍼 상한 민감도 분석 -> outputs/queue_limits.csv
+python -m streamlit run dashboard/app.py        # 대시보드 (http://localhost:8501)
+python -m pytest                                # 로직 테스트 (298개, 1~2분)
 python -m pytest -m slow                        # 가정값 회귀 테스트 (약 30초~1분)
-python -m tools.verify_claims                   # 분석 해석 검증 실험 (시드 5개) -> outputs/verify_claims.md
 ```
 
-- 검증 근거: [docs/VPP_검증_문서.md](docs/VPP_검증_문서.md) (손계산 비교 · 설정값↔관측값 교차 검증 · 경계 조건 · 순간이동 검사).
+- 검증 근거: [docs/VPP_검증_문서.md](docs/VPP_검증_문서.md) (손계산 비교 · 설정값↔관측값 교차 검증 · 경계 조건 · 순간이동 검사),
+  [docs/verify_claims.md](docs/verify_claims.md) (분석 해석을 원인을 바꾸는 실험 · 시드 5개로 검증, `python -m tools.verify_claims`).
+- 변경사항 정리: [docs/변경사항_2026-11-02_03.md](docs/변경사항_2026-11-02_03.md) (3D·큐 상한·영어화),
+  [docs/변경사항_2026-11-04.md](docs/변경사항_2026-11-04.md) (작업자 유연화, 원본 대비 [.diff](docs/변경사항_2026-11-04.diff)),
+  [docs/변경사항_2026-11-05.md](docs/변경사항_2026-11-05.md) (3D 작업자 사람 모양, 11-04 대비 [.diff](docs/변경사항_2026-11-05.diff)).
+
+### 주의
 
 - `python src/model/simulation.py` 처럼 파일 경로로 실행하면 `ModuleNotFoundError: config` — `python -m ...` 사용.
 - `--reps` 병렬 실행은 스크립트로만 동작 (Jupyter 셀에서는 `run_replications(cfg, jobs=1)` 로 순차 실행).
-- 결과: `outputs/` 에 `order_summary.csv`, `batch_summary.csv` (+ csv 모드·`--keep-events` 는 `event_log.csv`,
-  random 모드는 `daily_summary.csv`, `--reps` 는 `replications_<시나리오>.csv`).
+- 대시보드를 켜 둔 채 코드를 바꾸면 예전 코드가 메모리에 남아 오류가 날 수 있음 -> Ctrl + C 로 끄고 다시 실행.
+- 대시보드(1~4주), `--weeks`, `src.experiments.queue_limits`(4주)는 워밍업 없이 빈 공장에서 시작 ->
+  끝날 때 공장 안에 남은 주문만큼 처리량이 도착보다 적고 리드타임이 짧게 나옴. 발표용 숫자는 `--reps 30` 결과를 쓸 것.
 - 옵션 조합 오류는 실행 전에 멈춤(종료코드 2): `--orders` + random 모드, `--reps` 없는 `--jobs`, csv 모드의 `--weeks`,
   `--preset` + csv 모드 또는 `--scenario`, 이벤트 로그 없는 `--at`·`--trace`(random 모드에 `--keep-events` 없음), `--at`·`--trace` + `--reps`.
+
+### 결과 파일
+
+- `outputs/` 에 `order_summary.csv`, `batch_summary.csv` (+ csv 모드·`--keep-events` 는 `event_log.csv`,
+  random 모드는 `daily_summary.csv`, `--reps` 는 `replications_<시나리오>.csv`). `outputs/` 는 git 에 올리지 않음 (실행하면 생성).
 - `event_log.csv` 열: `sim_time, order_id, entity_type, entity_id, event, process, location, state, resource, detail`
-  (resource = 작업자 개인 ID `JA1`/`PP2`/`QI1` 또는 설비 `P1`/`WASH1`/`UV1`, 설비 상태 6종 Idle/Setup/Running/Waiting/Down/Maintenance).
-  location 은 `parameters.LOCATIONS` 의 가정 방 이름. 주문은 온라인 접수라 주문 데스크가 없고,
-  Order Reception · Batch Formation 은 `Virtual`(실물 없음), Job Assignment 는 `Print Room` 으로 기록.
-  이동 이벤트: `WALK`(작업자 빈손 이동) · `HANDOFF_*`(작업 위치 -> 문 앞 선반) · `TRANSPORT_*`(운반, resource = AMR1/AMR2) ·
-  `RECEIVE_*`(문 앞 선반 -> 작업 위치) · `AMR_MOVE`(AMR 빈 차 이동).
+  (resource = 작업자 개인 ID `JA1`/`PP2`/`QI1` 또는 설비 `P1`/`WASH1`/`UV1`).
+  설비 상태 7종 Idle / Setup / Running / Waiting / Blocked / Down / Maintenance.
+  작업자 ID 접두어는 주 기술. Cross·Pooled 배치에서는 다른 기술 일도 함 (예: `QI1` 이 `SUPPORT_REMOVAL`).
+
+## 대시보드
+
+`python -m streamlit run dashboard/app.py` -> 사이드바에서 설정 후 [Run]. 화면 글자는 모두 영어.
+
+- **View**: Customer (요약 지표 · 주문 단계별 시간 · 3D Replay) / Developer (설비·작업자 상세, 검증, 그래프 아래 💡 설명)
+- **사이드바**: 시나리오(프리셋 포함) · 기간(1~4주) · 시드 · 프린터 순서 규칙 · Queue / buffer limits · Workers (팀 명단 · 배치 방식)
+- **Trends > Sudden changes -> check the event log** (개발자용): 근무일 사이에 크게 바뀐 지점(처리량 · WIP · 프린터 가동률 · 대기열)과 그날 로그에서 볼 단서,
+  날짜를 고르면 그날 이벤트 로그
+- **How is WIP calculated?** 상자 (시간가중 평균 · 최대 · Little 법칙 교차 확인)
+- **3D Factory Replay**: 링크솔루션 공장 그림 배치(`dashboard/layout.json`), LINK SL-600 / SL-1600 / SL-2300 (앞면 홈페이지 사진),
+  장비 상태 = LED 색, 작업자 사람 모양. 드래그 회전 · 휠 확대 · 시점 버튼(Home / Top / SLA zone / Auto-rotate).
+  개발자용 실시간 모드(1초 = 1초)에서 작업자·AMR 이동 확인
+  - 시뮬레이션에 연결된 장비만 상태가 바뀜 (`layout.json` `sim_unit`), 나머지는 회색 반투명 'not in model'
+  - 화면 배치만 공장 그림을 따름 — 이동 시간은 `config/parameters.py` 의 일자형 복도 배치로 계산
+  - SL-1600 · SL-2300 외형 치수는 사진 비율로 추정. 트럭 · 지게차 · 팔레트는 장식 (출하 공정 없음)
 
 ## 폴더 구조
 
@@ -47,84 +72,86 @@ data/sample_orders.csv        공정 통과 확인용 주문 10건 (재료 2종,
 main.py                       실행 진입점
 src/entities/order.py         Order(주문), Part(부품)
 src/entities/batch.py         Batch(빌드플레이트 1장)
-src/resources/resources.py    설비(대기열 + 설비 객체 풀, 대당 고장·PM·상태 추적)·인력 자원(대기열 + 개인 ID)
+src/resources/resources.py    설비(대기열 + 설비 객체 풀, 대당 고장·PM·상태 추적)·인력 자원(대기열 + 개인 ID,
+                              사람별 시작 위치·속도·기술, 배치 방식별 '그 일을 할 수 있는 사람')
 src/model/config.py           SimConfig — 값을 바꿔 실험할 때 사용, 설정 검증
 src/model/order_source.py     CSV 읽기 / 무작위 주문 생성 (근무일 기준 납기)
-src/model/simulation.py       공정 흐름 (VPPSimulation)
+src/model/simulation.py       공정 흐름 (VPPSimulation), 큐·버퍼 상한, 작업자 확보·반납 (_acquire / _release)
 src/scheduler/dispatch.py     프린터 대기열 규칙 (FCFS / SPT / EDD / URGENT_FIRST)
 src/utils/random_utils.py     분포 정의 -> 난수, 용도별 독립 난수 스트림
 src/utils/calendar.py         근무 캘린더 (근무시간 소비, 근무시간 더하기)
 src/analysis/event_log.py     이벤트 로그 (명세서 10절 형식)
 src/analysis/event_schema.py  이벤트 -> 공정명·상태 규칙
-src/analysis/kpi.py           KPI (가동률, 부하율 ρ, 리드타임, 납기, 대기, 장비 상태, 작업자, 레진, 고장)
-src/logger/state.py           시각 조회 state_at(res, t) — OME Time Query
+src/analysis/kpi.py           KPI (가동률, 부하율 ρ, 리드타임, 납기, 대기, WIP, 장비 상태, 작업자, 레진, 고장, 상한)
 src/analysis/capacity.py      프린터 유효 처리용량 측정
+src/logger/state.py           시각 조회 state_at(res, t) — OME Time Query
 src/experiments/replications.py  30회 독립 반복 · 95% CI · 예측구간
-src/experiments/scenarios.py  실험 프리셋 (Rush Order 등, parameters.py 수정 없이 설정 묶음)
+src/experiments/scenarios.py  실험 프리셋 (Rush Order, With Limits — parameters.py 수정 없이 설정 묶음)
+src/experiments/queue_limits.py  큐·버퍼 상한 민감도 분석 (추천값 근거)
 src/validation/invariants.py  불변식 검사 check(res) (용량 초과·재료 혼합·정비 중 작업 등)
-src/validation/crosscheck.py  설정값 <-> 관측값 교차 검증 cross_checks(res) (불량률·도착률·작업시간·고장·이동시간 등)
+src/validation/crosscheck.py  설정값 <-> 관측값 교차 검증 cross_checks(res) (불량률·도착률·작업시간·고장·이동시간·상한 등)
 src/validation/locations.py   위치 연속성: 부품·작업자 순간이동 (이동 이벤트 없이 방 변경)
-tools/verify_claims.py        분석 해석 검증 실험 (원인을 바꿔 결과가 예측대로 바뀌는지, 시드 5개)
-docs/                         검증 문서 (VPP_검증_문서.md), 실험 결과표 (verify_claims.md)
-dashboard/app.py              Streamlit 대시보드 화면 (고객용 / 개발자용)
-dashboard/data.py             대시보드용 실행·표 가공, Replay 시각별 상태 재구성 (방 배치 ROOM_LAYOUT), 실시간 궤적 replay_tracks
-dashboard/replay.py           2D Factory Replay (plotly 애니메이션)
-dashboard/replay3d.py         3D Factory Replay (Canvas 직접 렌더링, 외부 3D 라이브러리 없음)
+dashboard/app.py              Streamlit 대시보드 (고객용 / 개발자용)
+dashboard/data.py             대시보드용 실행·표 가공, Replay 상태 재구성, 급변 지점 (sudden_changes)
+dashboard/i18n.py             src 의 한글 출력 -> 화면 영어
+dashboard/replay.py           2D Factory Replay
+dashboard/replay3d.py         3D Factory Replay (Canvas, 외부 라이브러리 없음)
+dashboard/layout.json         3D 공장 배치 · 장비 종류 · 시뮬레이션 설비 연결 (sim_unit) · 사진 영역
+dashboard/assets/photos/      LINK SL 장비 홈페이지 사진
+tools/verify_claims.py        분석 해석 검증 실험 (시드 5개)
+docs/                         검증 문서 · 변경사항 정리
 tests/                        로직 테스트 (고정 설정) + 회귀 테스트 (가정값, -m slow)
 ```
 
-## 대시보드
-
-```bash
-python -m streamlit run dashboard/app.py        # 프로젝트 최상위 폴더에서
-```
-
-브라우저가 자동으로 열림(안 열리면 `http://localhost:8501`). 왼쪽 사이드바에서 화면(고객용 / 개발자용) · 시나리오 · 기간(1~4주) ·
-시드 · 프린터 순서 규칙을 고르고 **[실행]**. 워밍업 없이 N주 실행하므로 KPI 에 초기 빈 공장 상태가 포함됨
-(발표용 숫자는 `python main.py --mode random --reps 30`). 끌 때는 터미널에서 `Ctrl + C`.
-
-| 화면 | 탭 | 내용 |
-|---|---|---|
-| 고객용 (요약) | 요약 | 주당 처리량 · 납기 준수율 · 리드타임(근무일) · WIP, 생산 시작 전 대기 vs 시작 후 납품, 주문 단계별 평균 시간, 일별 완료 수 |
-| | 3D 공장 Replay | 전체 기간 재생 |
-| 개발자용 (검증) | KPI 상세 | 핵심 KPI, 자원별 가동률 · 평균 대기, 병목 판정 |
-| | 설비·작업자 상세 | 설비 대별 가동률 · 처리량 · 상태 시간, AMR 운반 횟수 · 운행 시간, 작업자 개인별 가동률 |
-| | 주문 대기시간 분해 | 접수 -> 작업 배정 -> 배치 형성 -> 프린터 대기 -> 출력 -> 후공정~포장 (평균 · 중앙값 · 95% · 최대) |
-| | 시간 추이 | WIP · 대기열 · 일별 처리량 · 프린터 가동률 |
-| | 장비 상태 타임라인 | 설비별 상태 6종 간트 차트, 상태별 누적 시간 |
-| | 2D 공장 Replay | 평면도 위 설비 · 작업자 · 방별 주문 수 재생 [명세서 13절], 주문 추적 |
-| | 3D 공장 Replay | 전체 기간 재생 + 실시간 모드 [명세서 13절] |
-| | 검증 | 설정값 <-> 관측값 교차 검증, 부품 · 작업자 순간이동, 불변식 (4주 실행 권장) |
-
-Factory Replay (2D · 3D 공통)
-- SimPy Simulation -> Event Log -> State Reconstruction (`state_at`) -> Animation 방식 (시뮬레이션 종료 후 재생).
-- 날짜 선택 없이 **전체 기간(Day 1 09:00 ~ 종료)을 연속 재생**. 슬라이더의 `D1(월)`, `D2(화)` … 는 각 날짜의 시작.
-- 시간 간격 15/30/60/120분 (기본: 1주 = 30분, 2주 이상 = 60분). 프레임이 1000개를 넘으면 느려질 수 있어 경고 표시.
-- 방 배치(위치 · 크기)는 화면용 임의 배치 (모델에는 좌표 없이 공정 -> 방 이름만 있음, 실제 배치는 인터뷰 확인 필요).
-- 2D Replay 탭 아래의 "주문 추적" 에서 주문 ID 를 입력하면 해당 주문의 전체 이벤트 표시 [명세서 14절 Level 2].
-
-3D 공장 Replay
-- 설비 = 상자(상태 6종 색, 가동 중 초록 불 · 고장 빨간 불), 작업자 = 사람 모양(작업 중/대기, 다른 방으로 갈 때 복도 경유),
-  주문 = 방 안 작은 상자(남색 작업 중 · 주황 대기), 방 위에 주문 수와 설비 대기열 표시.
-- Play / Pause · 속도 ×1 ×2 ×5 ×10 · 타임라인 슬라이더 · 시점 버튼(기본 시점 / 위에서 / 자동 회전).
-- 마우스: 드래그 = 회전, 휠 = 확대/축소, 오른쪽 드래그(또는 Shift + 드래그) = 이동, 올리면 상태 표시. 스페이스바 = 재생/정지.
-- 실시간 모드 (개발자용): 고른 구간(30분 ~ 8시간)을 이벤트 시각 그대로 재생 (실시간 ×1 · ×10 · ×60 · ×600).
-  작업자는 작업 위치 <-> 문 앞 <-> 다른 방으로 걷고(빈손 / 짐), AMR 은 복도에서만 문 앞 선반 사이를 오감.
-  이동 이벤트 없이 위치가 바뀌면 순간이동으로 표시 (0 이 정상).
-- 접수 · 작업 배정 · 배치 구성 · 출력 대기 주문은 실물이 없어 방에 두지 않고 '실물 없음(전산)' 숫자로 표시.
-- 외부 3D 라이브러리를 쓰지 않아 인터넷 연결 없이 동작하고, 추가로 설치할 패키지도 없음.
-
 ## 공정 흐름
 
-주문(온라인 접수, 근무시간에만 도착) -> Job Assignment -> 배치 형성(면적 70% 또는 대기 1근무일, 같은 재료, 도착 순서대로)
+주문(근무시간에만 도착) -> Job Assignment -> 배치 형성(면적 70% 또는 대기 1근무일, 같은 재료, 도착 순서대로)
 -> 프린터 대기열(FCFS) -> 사용 가능한 프린터(고장·PM 점검) -> 출력(무인운전: 밤·주말에도 진행)
 -> ① 이동(AMR) + Part Removal -> 세척(로드 10개, 세척액 50로드마다 교체) -> UV(로드 15개)
--> ④ 이동 -> Support Removal -> Surface Treatment -> ⑤ 이동 -> Inspection -> ⑥ 이동(합격품) -> Packaging(검사원 겸직)
+-> ④ 이동 -> Support Removal -> Surface Treatment -> ⑤ 이동 -> Inspection -> ⑥ 이동(합격품) -> Packaging(검사원 겸직,
+   포장 담당이 있거나 Pooled 에서 포장 기술 보유자가 있으면 그 사람)
 -> 불량 4% -> 같은 부품 재출력(Job Assignment 부터)
 
 이동: 작업자는 다른 위치의 작업을 하러 갈 때 걸어감(빈손 이동 포함). 운반은 기본 AMR —
 사람이 작업 위치 -> 문 앞 선반, AMR 이 복도로 도착 문 앞 선반까지, 받는 사람이 선반 -> 작업 위치.
-시간 = 거리 ÷ 속도 (가정 배치도 `ROOM_DOOR_X_M`, ⚠️). `TRANSPORT_MODE="worker"` 면 사람이 직접 운반.
+시간 = 거리 ÷ 속도 (가정 배치도 `ROOM_DOOR_X_M`, ⚠️). 속도 = 기본 속도 × 그 사람의 속도 배율.
+`TRANSPORT_MODE="worker"` 면 사람이 직접 운반.
+
+## 큐·버퍼 상한
+
+기본값은 모두 `None` (제한 없음 = 상한 도입 전과 결과·이벤트 로그 동일). `--preset "With Limits"` 또는 대시보드 Queue / buffer limits 로 켬.
+
+| 설정 | 의미 | 꽉 차면 | 추천값 (가정) |
+| --- | --- | --- | --- |
+| `SPARE_BUILD_PLATFORMS` | 예비 빌드 플랫폼 수 | 출력 끝난 프린터가 출력물을 단 채 **Blocked** | 1 |
+| `WIP_LIMIT` | 공장 투입 주문 수 상한 (CONWIP) | 새 주문은 접수 단계에서 순서대로 대기 (거절 X) | 225 |
+| `WASH_BUFFER_PARTS` | 세척기 앞 선반 [부품] | 탈거 시작 안 함 -> 플랫폼 안 비워짐 -> 프린터 Blocked | 40 |
+| `UV_BUFFER_PARTS` | UV기 앞 선반 [부품] | 세척 시작 안 함 | 45 |
+
+- 추천값은 `python -m src.experiments.queue_limits` (시드 3개 × 4주, 워밍업 없음) 에서 결과가 나빠지지 않는 가장 빡빡한 값. 인터뷰 후 확정.
+- 선반 용량이 배치보다 작으면 그 배치는 용량만큼만 자리를 잡음 (교착 방지) -> 선반 값은 최대 배치(약 34부품) 이상 권장.
+- 상한을 걸면 `wip_mean` = 투입 대기(`backlog_mean`) + 공장 안(`wip_floor_mean`).
+
+## 작업자 배치
+
+배치 방식 `WORKFORCE_MODE` (기본 `"dedicated"` = 이전 모델과 결과·이벤트 로그 동일):
+
+- `"dedicated"` : 주 기술 일만 함 (추가 기술 무시).
+- `"cross"`     : 주 기술 일 우선. 자기 역할에 기다리는 일이 없어 한가할 때만 다른 기술 일을 도움.
+- `"pooled"`    : 역할 소속 없음. 모든 일이 한 줄(먼저 온 순서)로 기다리고, 그 일을 할 줄 아는 사람 중
+  비어 있고 가장 가까운 사람이 맡음. 주 기술이 0명인 일도 할 줄 아는 사람만 있으면 됨.
+
+공통: 기술이 없는 일은 하지 않음 · 맡은 일은 끝까지 함(비선점) · 다른 기술로 한 일도 그 사람의 주 역할 가동률로 기록
+(역할별 가동률 = 주 기술이 같은 사람들의 가동률). 다른 기술로 한 일은 `SimulationResult.help_log` 에 기록.
+
+대시보드 사이드바 **Workers**: 배치 방식, 기본 걷기·운반 속도, **팀 명단 표**
+(한 줄 = 한 사람, 줄 추가·삭제 = 인원 변경 · 주 기술 · 할 수 있는 일 체크 · 속도 배율 · 시작 방).
+맡을 사람이 없는 일이 있으면 오류 표시 + Run 비활성. 결과는 Machines & workers 탭 (사람별 · 일별 '주 기술 밖에서 한 일').
+
+- 시작 위치는 시뮬레이션 시작 시점 위치. 이후에는 마지막 작업 장소에 머묾 (한가할 때 자기 자리로 돌아가지 않음).
+- 지원 역할은 설정 파일에서 여러 개 가능, 대시보드 표에서는 1개만 고를 수 있음.
+- 현재 가정값(7명)에서는 작업자가 병목이 아니라 방식 간 차이가 작음. 인원이 빠듯할수록 차이가 큼 —
+  비교할 때는 4주 · 시드 여러 개로 (1주 · 시드 1개는 우연의 영향이 큼).
 
 ## 파라미터 규칙
 
@@ -141,8 +168,17 @@ from src.analysis.kpi import kpis
 
 cfg = SimConfig.from_parameters().replace(ORDER_SOURCE="random", SCENARIO="High Demand", POST_PROCESS_WORKER_COUNT=4)
 print(kpis(VPPSimulation(cfg, keep_events=False).run()))
+
+# 큐·버퍼 상한
+cfg = cfg.replace(SPARE_BUILD_PLATFORMS=1, WIP_LIMIT=225, WASH_BUFFER_PARTS=40, UV_BUFFER_PARTS=45)
+
+# 작업자 배치: 사람별 {"home": 시작 방, "speed": 속도 배율, "skills": [추가 기술(역할)]}
+cfg = cfg.replace(WORKFORCE_MODE="pooled",
+                  WORKER_OVERRIDES={"PP2": {"speed": 0.8}, "QI1": {"skills": ["post_process_workers"]}})
 ```
 
+- 작업자 설정 (`parameters.py` Human resources 절): 인원 `*_COUNT`, 역할별 시작 방 `WORKER_HOME`,
+  사람별 덮어쓰기 `WORKER_OVERRIDES`, 배치 방식 `WORKFORCE_MODE`. 인원보다 큰 번호(예: 2명인데 `PP3`)의 설정은 무시.
 - 가정값을 바꾸면: (1) 프린터·캘린더·고장 관련이면 `python -m src.analysis.capacity` 로 용량 재측정,
   (2) `tests/test_regression.py` 기대 범위 갱신, (3) 가정값 로그 갱신.
 

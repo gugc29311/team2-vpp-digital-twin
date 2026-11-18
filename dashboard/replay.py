@@ -15,13 +15,14 @@ STATE_COLORS = {
     "Setup": "#60a5fa",
     "Idle": "#d1d5db",
     "Waiting": "#bfdbfe",
+    "Blocked": "#facc15",          # 출력이 끝났지만 빈 빌드 플랫폼이 없어 멈춤
     "Down": "#dc2626",
     "Maintenance": "#f59e0b",
 }
-STATE_LABELS = {"Idle": "유휴", "Setup": "준비", "Running": "가동", "Waiting": "대기",
-                "Down": "고장", "Maintenance": "정비"}
+STATE_LABELS = {"Idle": "no job", "Setup": "preparing", "Running": "working", "Waiting": "paused", "Blocked": "holding finished build",
+                "Down": "broken", "Maintenance": "PM / cleaning"}   # 상태 설명 (화면 괄호 안, 영어)
 WORKER_BUSY, WORKER_IDLE = "#0d9488", "#ffffff"
-QUEUE_TEXT = {"printer": "대기 배치", "washing": "대기 로드", "uv": "대기 로드"}
+QUEUE_TEXT = {"printer": "queued batches", "washing": "queued loads", "uv": "queued loads"}
 _UNIT_QUEUE = (("WASH", "washing"), ("UV", "uv"), ("P", "printer"))
 MAX_IDS = 12
 
@@ -85,7 +86,7 @@ def _frame_traces(s, mpos):
         marker=dict(symbol="circle", size=18, color=[WORKER_BUSY if b else WORKER_IDLE for b in busy],
                     line=dict(width=2, color=WORKER_BUSY)),
         text=ws, textposition="bottom center", textfont=dict(size=10),
-        hovertext=[f"<b>{w}</b> · {s['workers'][w]['task'] or '대기 (작업 없음)'}" for w in ws],
+        hovertext=[f"<b>{w}</b> · {s['workers'][w]['task'] or 'idle (no task)'}" for w in ws],
         hoverinfo="text",
     )
 
@@ -98,27 +99,27 @@ def _frame_traces(s, mpos):
     for room, r in s["rooms"].items():
         x0, y0, x1, y1, cx, h = _room_box(room)
         n = r["waiting"] + r["processing"]
-        line = f"주문 {n} (작업 {r['processing']} · 대기 {r['waiting']})"
+        line = f"orders {n} (in work {r['processing']} · waiting {r['waiting']})"
         if room == "Corridor":
             ix.append(cx - 1.0)
             iy.append(y0 + h / 2)
-            itext.append(f"운반 중 주문 {n}")
+            itext.append(f"orders in transit {n}")
         else:
             ix.append(cx)
             iy.append(y1 - 0.85)
             itext.append(line + (f"<br>{qtext[room]}" if room in qtext else ""))
-        detail = "<br>".join(f"{k}: {v}" for k, v in sorted(r["by_process"].items())) or "주문 없음"
+        detail = "<br>".join(f"{k}: {v}" for k, v in sorted(r["by_process"].items())) or "no orders"
         ids = r["ids"][:MAX_IDS]
-        more = f" 외 {len(r['ids']) - MAX_IDS}건" if len(r["ids"]) > MAX_IDS else ""
+        more = f" +{len(r['ids']) - MAX_IDS} more" if len(r["ids"]) > MAX_IDS else ""
         ihover.append(f"<b>{ROOM_LABELS[room]}</b><br>{detail}" + (f"<br>{' '.join(ids)}{more}" if ids else ""))
     info = go.Scatter(x=ix, y=iy, mode="text", text=itext, textfont=dict(size=12), showlegend=False,
                       hovertext=ihover, hoverinfo="text")
 
     header = go.Scatter(
         x=[6.0], y=[8.55], mode="text", showlegend=False, hoverinfo="skip", textfont=dict(size=15),
-        text=[f"<b>{s['label']}</b>   WIP {s['wip']}건 · 누적 완료 {s['completed']}건 · "
-              f"납기 지연(미완료) {s['late']}건 · 레진 누적 {s['resin_L']:.1f} L<br>"
-              "<span style='font-size:12px'>실물 없음(전산): "
+        text=[f"<b>{s['label']}</b>   WIP {s['wip']} · completed {s['completed']} · "
+              f"late (open) {s['late']} · resin used {s['resin_L']:.1f} L<br>"
+              "<span style='font-size:12px'>Not physical yet (IT only): "
               + " · ".join(f"{g} {n}" for g, n in s.get("virtual", {}).items()) + "</span>"],
     )
     return [machines, workers, info, header]
@@ -146,7 +147,7 @@ def replay_figure(states, frame_ms=400):
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=f"{st} ({STATE_LABELS[st]})",
                                  marker=dict(symbol="square", size=14, color=color,
                                              line=dict(width=1, color="#475569"))))
-    for name, color in (("작업자: 작업 중", WORKER_BUSY), ("작업자: 대기", WORKER_IDLE)):
+    for name, color in (("Worker: busy", WORKER_BUSY), ("Worker: idle", WORKER_IDLE)):
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name=name,
                                  marker=dict(symbol="circle", size=12, color=color,
                                              line=dict(width=2, color=WORKER_BUSY))))
@@ -171,8 +172,8 @@ def replay_figure(states, frame_ms=400):
         legend=dict(orientation="h", y=1.0, x=0.5, xanchor="center", yanchor="bottom"),
         updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.02, xanchor="left", yanchor="top",
                           showactive=False,
-                          buttons=[dict(label="▶ 재생", method="animate", args=[None, play]),
-                                   dict(label="⏸ 정지", method="animate", args=[[None], still])])],
+                          buttons=[dict(label="▶ Play", method="animate", args=[None, play]),
+                                   dict(label="⏸ Pause", method="animate", args=[[None], still])])],
         sliders=[dict(active=0, x=0.17, len=0.83, y=-0.02, yanchor="top", pad=dict(t=0, b=0),
                       ticklen=0, minorticklen=0,
                       currentvalue=dict(visible=False),

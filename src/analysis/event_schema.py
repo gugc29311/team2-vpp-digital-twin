@@ -18,12 +18,15 @@
           IDLE_START / WAITING_START / SETUP_START / RUNNING_START -> 각 상태
           DOWN_START (고장 수리) -> Down,  MAINTENANCE_START (PM) / CLEANING_START (세척액 교체) -> Maintenance
           DOWN_END / MAINTENANCE_END / CLEANING_END -> Idle
+          BLOCKED_START -> Blocked (출력이 끝났지만 빈 빌드 플랫폼이 없어 출력물을 단 채 멈춤, SPARE_BUILD_PLATFORMS)
+      큐·버퍼 상한 (설정했을 때만 나옴): ORDER_RELEASE_QUEUE_ENTER / ORDER_RELEASED (WIP_LIMIT 투입 대기),
+          WASH_BUFFER_FULL / UV_BUFFER_FULL (세척기·UV기 앞 선반 자리 대기) -> Waiting
 """
 
-MACHINE_STATES = ("Idle", "Setup", "Running", "Waiting", "Down", "Maintenance")
+MACHINE_STATES = ("Idle", "Setup", "Running", "Waiting", "Blocked", "Down", "Maintenance")
 _MACHINE_EVENT_STATE = {"IDLE_START": "Idle", "WAITING_START": "Waiting", "SETUP_START": "Setup",
-                        "RUNNING_START": "Running", "DOWN_START": "Down", "MAINTENANCE_START": "Maintenance",
-                        "CLEANING_START": "Maintenance"}
+                        "RUNNING_START": "Running", "BLOCKED_START": "Blocked", "DOWN_START": "Down",
+                        "MAINTENANCE_START": "Maintenance", "CLEANING_START": "Maintenance"}
 
 # 실물이 없는 위치 (parameters.LOCATIONS 값). 화면·위치 연속성 검사에서 방과 구분
 VIRTUAL_LOCATION = "Virtual"
@@ -44,6 +47,10 @@ PROCESSES = ("Order Reception", "Job Assignment", "Batch Formation", "VPP Build"
 # 이벤트 기본 이름(접미사 _START/_END/_QUEUE_ENTER 제거) -> 공정
 _PROCESS = {
     "ORDER_RECEIVED": "Order Reception",
+    "ORDER_RELEASE": "Order Reception",        # ORDER_RELEASE_QUEUE_ENTER: WIP 상한으로 투입 대기 (전산)
+    "ORDER_RELEASED": "Order Reception",
+    "WASH_BUFFER_FULL": "VPP Build",           # 세척기 앞 선반이 꽉 차 출력물이 플랫폼(프린터실)에 남아 있음
+    "UV_BUFFER_FULL": "Part Removal",          # UV기 앞 선반이 꽉 차 탈거한 부품이 탈거 위치에서 대기
     "JOB_ASSIGNMENT": "Job Assignment",
     "JOB_ASSIGNMENT_REWORK": "Job Assignment",
     "BATCH_OPENED": "Batch Formation",

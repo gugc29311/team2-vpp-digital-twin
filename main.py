@@ -51,8 +51,6 @@ def main():
     args = ap.parse_args()
     if args.orders:                                   # 사용자가 준 경로는 실행한 위치 기준 -> 절대경로로 고정
         args.orders = os.path.abspath(args.orders)
-    if args.out != ap.get_default("out"):             # --out 도 실행한 위치 기준 (기본값 outputs 는 프로젝트 폴더)
-        args.out = os.path.abspath(args.out)
     os.chdir(os.path.dirname(os.path.abspath(__file__)))   # data/·outputs/ 상대경로 기준 = 프로젝트 최상위 폴더
     if args.preset and args.mode == "csv":
         ap.error("--preset 는 random 모드 전용")

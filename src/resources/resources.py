@@ -99,6 +99,30 @@ def worker_ids(role, n):
     return [f"{WORKER_PREFIX[role]}{i + 1}" for i in range(n)]
 
 
+# 역할 -> 인원수 설정 이름 (parameters.py)
+ROLE_COUNT_KEY = {"job_assignment_workers": "JOB_ASSIGNMENT_WORKER_COUNT",
+                  "post_process_workers": "POST_PROCESS_WORKER_COUNT",
+                  "quality_inspectors": "QUALITY_INSPECTOR_COUNT", "packers": "PACKER_COUNT",
+                  "printer_operators": "PRINTER_OPERATOR_COUNT"}
+
+
+def worker_home(cfg, worker_id):
+    """작업자의 시작 위치(방): 사람별 덮어쓰기(WORKER_OVERRIDES) > 역할 기본값(WORKER_HOME)."""
+    o = cfg.WORKER_OVERRIDES.get(worker_id) or {}
+    return o.get("home") or cfg.WORKER_HOME[role_of(worker_id)]
+
+
+def worker_speed(cfg, worker_id):
+    """작업자의 속도 배율 (1.0 = 기본 WALK_SPEED_M_S · CARRY_SPEED_M_S). 걷기·운반 모두에 곱함."""
+    return float((cfg.WORKER_OVERRIDES.get(worker_id) or {}).get("speed", 1.0))
+
+
+def worker_skills(cfg, worker_id):
+    """작업자가 '지원'할 수 있는 다른 역할 목록 (WORKER_OVERRIDES 의 skills, 자기 역할 제외)."""
+    own = role_of(worker_id)
+    return [r for r in (cfg.WORKER_OVERRIDES.get(worker_id) or {}).get("skills", ()) if r != own]
+
+
 class FactoryResources:
     def __init__(self, env, cfg, fail_rng):
         self.env = env
@@ -129,10 +153,13 @@ class FactoryResources:
         self.pools = {"vpp_printers": self.printer_pool, "washing_machines": self.washing_pool,
                       "uv_curing_machines": self.uv_pool}
         # Human resources
-        self.job_assignment_workers = simpy.Resource(env, capacity=cfg.JOB_ASSIGNMENT_WORKER_COUNT)
-        self.post_process_workers = simpy.Resource(env, capacity=cfg.POST_PROCESS_WORKER_COUNT)
-        self.quality_inspectors = simpy.Resource(env, capacity=cfg.QUALITY_INSPECTOR_COUNT)
-        self.packers = simpy.Resource(env, capacity=cfg.PACKER_COUNT) if cfg.PACKER_COUNT else None
+        # 역할 자원 = 그 역할이 '주 역할'인 사람 수만큼의 자리. Pooled 모드에서는 0명인 역할도 허용 (자원 없음)
+        def staff(n):
+            return simpy.Resource(env, capacity=n) if n else None
+        self.job_assignment_workers = staff(cfg.JOB_ASSIGNMENT_WORKER_COUNT)
+        self.post_process_workers = staff(cfg.POST_PROCESS_WORKER_COUNT)
+        self.quality_inspectors = staff(cfg.QUALITY_INSPECTOR_COUNT)
+        self.packers = staff(cfg.PACKER_COUNT)
         self.printer_operators = (simpy.Resource(env, capacity=cfg.PRINTER_OPERATOR_COUNT)
                                   if cfg.PRINTER_OPERATOR_COUNT else None)
         # AMR (운반 로봇): 대기열 + 개별 ID (AMR1, AMR2 …)
@@ -144,6 +171,25 @@ class FactoryResources:
         self.workers = {role: worker_ids(role, self.capacity_of(role)) for role in WORKER_PREFIX
                         if self.capacity_of(role) > 0}
         self._free = {role: list(range(len(ids))) for role, ids in self.workers.items()}
+        # 작업자 배치 방식 [교수 피드백 7] (WORKFORCE_MODE)
+        #   dedicated : 주 역할만 (skills 무시) — 기존 모델
+        #   cross     : 주 역할 우선 + 한가할 때 skills 역할 지원. helpers = 역할 -> 지원 가능한 '다른 역할' 사람
+        #   pooled    : 역할 소속 없음. 일이 생기면 그 일을 할 줄 아는 사람(주 역할 + skills) 누구나.
+        #               helpers = 역할 -> 그 일을 할 수 있는 모든 사람 (주 역할 사람 포함)
+        self.mode = cfg.WORKFORCE_MODE
+        self.pooled = self.mode == "pooled"
+        self.helpers = {}
+        if self.mode != "dedicated":
+            for ids in self.workers.values():
+                for w in ids:
+                    can = ([role_of(w)] if self.pooled else []) + worker_skills(cfg, w)
+                    for r in can:
+                        if self.pooled or r in self.workers:            # cross: 인원 0 인 역할은 지원 대상 아님
+                            self.helpers.setdefault(r, []).append(w)
+
+    def can_do(self, role):
+        """그 일을 맡을 사람이 있는지 (주 역할 사람, 또는 Pooled 에서 그 기술을 가진 사람)."""
+        return role in self.workers or (self.pooled and bool(self.helpers.get(role)))
 
     def take_worker(self, role, key=None):
         """
@@ -161,6 +207,26 @@ class FactoryResources:
 
     def release_worker(self, role, worker_id):
         heapq.heappush(self._free[role], self.workers[role].index(worker_id))
+
+    def can_help(self, worker_id):
+        """
+        지원 가능 = 그 사람이 비어 있고, 자기 역할에 빈자리가 있고, 자기 역할 대기열이 비어 있음 (자기 일 우선).
+        Pooled 모드에서는 역할 대기열을 쓰지 않으므로 = 그 사람이 비어 있음.
+        """
+        role = role_of(worker_id)
+        res = getattr(self, role)
+        return (self.workers[role].index(worker_id) in self._free[role]
+                and res.count < res.capacity and not res.queue)
+
+    def take_helper(self, worker_id):
+        """지원자 확보: 자기 역할 자리 1개를 즉시 점유(그동안 자기 역할 일은 못 받음) + 빈 사람 목록에서 뺌."""
+        role = role_of(worker_id)
+        slot = getattr(self, role).request()                     # can_help 이면 바로 승인 (users 에 즉시 들어감)
+        assert slot.triggered
+        free = self._free[role]
+        free.remove(self.workers[role].index(worker_id))
+        heapq.heapify(free)
+        return role, slot
 
     def capacity_of(self, name):
         if name == "vpp_printers":

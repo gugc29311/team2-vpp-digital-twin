@@ -79,6 +79,7 @@ class Order:
     parts_scrapped: int = field(default=0, init=False)
     reworks: int = field(default=0, init=False)        # 이 주문에서 발생한 재출력 횟수
     received_time: Optional[float] = field(default=None, init=False)
+    released_time: Optional[float] = field(default=None, init=False)   # 공장 투입 (WIP_LIMIT 없으면 = 접수 시각)
     completed_time: Optional[float] = field(default=None, init=False)
 
     def __post_init__(self):

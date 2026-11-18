@@ -139,7 +139,7 @@ def worker_utilization(res):
     return {w: (b / avail if avail > 0 else 0.0) for w, b in busy.items()}
 
 
-MACHINE_STATES = ("Idle", "Setup", "Running", "Waiting", "Down", "Maintenance")
+from src.analysis.event_schema import MACHINE_STATES  # noqa: E402  (상태 목록은 한 곳에서: Blocked 포함 7종)
 
 
 def machine_state_hours(res):
@@ -366,6 +366,22 @@ def kpis(res):
     for unit, hours in machine_state_hours(res).items():
         for state, h in hours.items():
             k[f"{unit}_{state.lower()}_h_per_week"] = h / weeks if weeks else nan
+
+    # 큐·버퍼 상한 (WIP_LIMIT · 세척/UV 선반 · 예비 빌드 플랫폼). 상한이 없으면 투입 대기 0, Blocked 0
+    #   backlog  = 접수했지만 투입 자리 대기 중인 주문 수 (전산),  wip_floor = 투입 ~ 완료 (공장 안)
+    #   wip_mean (도착 ~ 완료) = backlog + wip_floor
+    k["backlog_mean"], k["backlog_max"] = _step_stats(
+        _level_series([(o.received_time, o.released_time) for o in res.orders if o.received_time is not None]), t0, t1)
+    k["wip_floor_mean"], k["wip_floor_max"] = _step_stats(
+        _level_series([(o.released_time, o.completed_time) for o in res.orders if o.released_time is not None]), t0, t1)
+    rw = [o.released_time - o.received_time for o in arrived if o.released_time is not None]
+    k["release_wait_h_mean"] = float(np.mean(rw)) if rw else nan
+    for name in ("wash", "uv"):
+        bw = [b - a for n, a, b in getattr(res, "buffer_wait", []) if n == name and a >= t0 and b is not None]
+        k[f"{name}_buffer_full_per_week"] = len(bw) / weeks if weeks else nan       # 선반이 꽉 차 기다린 배치 수
+        k[f"{name}_buffer_wait_h_mean"] = float(np.mean(bw)) if bw else 0.0
+    blocked = sum(v for key, v in k.items() if key.startswith("P") and key.endswith("_blocked_h_per_week"))
+    k["printer_blocked_h_per_week"] = blocked                                   # 전체 프린터 합 [h/주]
     return k
 
 def bottleneck(res):

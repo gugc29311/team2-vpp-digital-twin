@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.2.0 - 2026.11.19
+
+### Added
+- 큐 · 버퍼 상한 4종 (`config/parameters.py`, 기본값 `None` = 제한 없음): 예비 빌드 플랫폼 `SPARE_BUILD_PLATFORMS`,
+  공장 투입 주문 수 `WIP_LIMIT` (CONWIP), 세척기 · UV기 앞 선반 `WASH_BUFFER_PARTS` · `UV_BUFFER_PARTS`.
+  빈 플랫폼이 없으면 프린터 **Blocked** (새 장비 상태). 관련 KPI · 교차 검증 추가
+- 프리셋 **With Limits**: Normal + 추천 상한 (예비 플랫폼 1 · WIP 225 · 선반 40 · 45부품, 가정값).
+  추천값 근거는 민감도 분석 `python -m src.experiments.queue_limits`
+- 작업자 설정 (`WORKER_HOME`, `WORKER_OVERRIDES`): 사람별 시작 위치 · 속도 배율 · 할 수 있는 일
+- 배치 방식 `WORKFORCE_MODE`: `dedicated` (기본, 주 역할만) / `cross` (한가하면 다른 역할 지원) / `pooled` (역할 없이 가장 가까운 사람)
+- 대시보드
+  - 사이드바 Workers 명단 표 · Queue / buffer limits 입력
+  - 화면 글자 전부 영어 (`dashboard/i18n.py`)
+  - WIP 계산 설명 상자, 개발자 모드 그래프 아래 설명
+  - Trends 탭 Sudden changes: 근무일 사이 급변 지점 표시 + 그날 이벤트 로그 바로 보기
+- 3D Factory Replay
+  - LINK SL-600 / SL-1600 / SL-2300 모형, 앞면에 홈페이지 사진 (`dashboard/assets/photos/`), 상태는 LED 색으로 표시
+  - 링크솔루션 공장 그림 배치 (`dashboard/layout.json`), 작업자를 사람 모양으로
+- 테스트: `test_queue_limits.py`, `test_worker_flex.py`, `test_dashboard_english.py`, `test_layout3d.py`, `test_sudden_changes.py`
+  (전체 298개 통과)
+
+### Changed
+- `simulation.py`: 작업자 확보 · 반납을 `_acquire` / `_release` 로 정리
+- 기본값으로 실행하면 결과는 v0.1.2 와 같음 (이벤트 로그까지 동일)
+- `requirements.txt`: `pillow` 추가 (3D 사진 입히기에 사용, 원래 streamlit 과 함께 설치됨)
+
+### Removed
+- v0.1.2 이전 작업본을 기준으로 해서 v0.1.2 의 일부 변경이 빠짐 (결과 영향 없음, 다음 버전에서 복구 예정):
+  `main.py` `--out` 경로 처리, 3D Replay `st.iframe`, `test_replay.py` 테스트 2개, `__version__` 0.1.2
+
+### Notes
+- 3D 공장 배치는 화면만 바뀜. 이동 시간은 기존 일자형 복도 배치로 계산
+- SL-1600 · SL-2300 외형 치수는 사진 비율로 추정
+- 대시보드 · 큐 상한 실험은 워밍업 없이 실행 -> 발표용 숫자는 `python main.py --mode random --reps 30` 결과를 쓸 것
+
 ## v0.1.2 - 2026.10.08
 
 ### Added
@@ -84,7 +119,6 @@
 - 대시보드 · Replay 는 화면 코드만 추가 · 변경. 시뮬레이션 로직 · 가정값 · KPI 계산은 변경 없음
 - 3D Replay 는 테스트용 상태 데이터로 브라우저 동작(재생 · 회전 · 시점 전환 · 툴팁) 확인. 실제 시뮬레이션 결과로 화면 확인 필요
 - `outputs/event_log.csv` 는 이전 실행 결과라 location 열에 `Order Desk` 가 남아 있음 -> 다시 실행하면 갱신
-
 
 ## v0.1.0 - 2026.10.01
 

@@ -4,5 +4,6 @@ numpy>=1.24
 streamlit>=1.50
 plotly>=5.18
 pandas
+pillow
 # dev / test
 pytest>=7

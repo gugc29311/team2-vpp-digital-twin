@@ -1,0 +1,60 @@
+# -*- coding: utf-8 -*-
+"""그래프 급변 -> 로그 확인 (교수 피드백 8): dashboard.data.sudden_changes / log_window."""
+import pandas as pd
+import pytest
+
+from dashboard import data
+from dashboard.i18n import HANGUL
+
+
+@pytest.fixture(scope="module")
+def res():
+    return data.run("Normal", 3, 42, "FCFS")
+
+
+@pytest.fixture(scope="module")
+def summary(res):
+    return data.summarize(res)
+
+
+def test_flags_only_working_days_after_the_empty_start(res, summary):
+    sd = summary["sudden"]
+    assert not sd.empty
+    assert sd["Day"].min() >= 3                                    # Day 1 -> 2 (빈 공장 시작) 는 제외
+    for d in sd["Day"].unique():
+        assert res.calendar.work_hours(*data.day_window(res, d)) >= 8   # 주말·비근무일은 제외 (0 이 당연)
+
+
+def test_every_row_is_a_real_jump(summary):
+    floors = {label: (floor, rel) for _, label, floor, rel in data.SUDDEN_METRICS}
+    for r in summary["sudden"].to_dict("records"):
+        floor, rel = floors[r["Metric"]]
+        d = abs(r["This day"] - r["Previous"])
+        assert d >= floor - 1e-9 and (r["Previous"] == 0 or d >= rel * abs(r["Previous"]) - 1e-9)
+
+
+def test_down_time_is_named_as_a_clue(summary):
+    sd = summary["sudden"]
+    down = sd[sd["Down / Maintenance (h)"] >= 1]
+    assert not down.empty, "seed 42 에는 고장·정비가 있는 급변일이 있어야 함"
+    assert down["Check first"].str.contains("Down / Maintenance").all()
+
+
+def test_text_is_english(summary):
+    sd = summary["sudden"]
+    assert not any(HANGUL.search(str(v)) for col in sd for v in sd[col])
+
+
+def test_log_window_stays_inside_the_day(res):
+    a, b = data.day_window(res, 4)
+    df, n = data.log_window(res, 4, ("MACHINE", "BATCH"))
+    assert n >= len(df) > 0
+    assert set(df.columns) == {"Time", "Event", "Entity", "Resource", "Process", "Detail"}
+    only_machine, _ = data.log_window(res, 4, ("MACHINE",))
+    assert set(only_machine["Entity"].str.split().str[0]) == {"MACHINE"}
+    assert not any(HANGUL.search(str(v)) for col in df for v in df[col])
+    assert (a, b) == (24.0 * 3 + data.measure_start(res), a + 24.0)
+
+
+def test_empty_daily_gives_empty_table(res):
+    assert data.sudden_changes(res, pd.DataFrame()).empty

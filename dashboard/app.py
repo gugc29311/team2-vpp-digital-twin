@@ -6,6 +6,8 @@ VPP Digital Twin 대시보드 초안 [명세서 11절 Dashboard · 13절 Factory
   고객용 (요약)  : 처리량·납기 준수율·리드타임·주문 단계별 시간 + 3D 공장 Replay
   개발자용 (검증): 자원·설비 대별·작업자 상세, 주문 대기시간 분해, 시간 추이, 장비 상태, 2D/3D Replay(실시간 포함),
                   검증 탭(설정값 <-> 관측값 교차 검증, 위치 연속성, 불변식)
+화면 글자는 모두 영어 (교수 피드백). src 가 주는 한글은 dashboard/i18n.py 에서 번역.
+개발자용 그래프 아래에는 '무엇을 · 어떻게 계산 · 어떻게 읽는지' 설명(tip)을 붙인다.
 
 실행 (프로젝트 최상위 폴더에서):
   python -m streamlit run dashboard/app.py
@@ -20,55 +22,51 @@ if ROOT not in sys.path:
 import datetime as dt
 import math
 
+import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 
 from dashboard import data
+from dashboard.i18n import STAGE_EN, fmt_time
 from dashboard.replay import STATE_COLORS, STATE_LABELS, replay_figure
 from dashboard.replay3d import REALTIME_SPEEDS, replay3d_html
 from src.analysis.kpi import ORDER_STAGES
 from src.analysis.kpi import MACHINE_STATES
-from src.logger.state import DAY_NAMES, START_HOUR, format_time
+from src.logger.state import START_HOUR
 from src.model.config import SimConfig
+from src.resources.resources import worker_ids
 from src.scheduler.dispatch import RULES
 
-ASSUMPTION_NOTE = "가정값 기반 결과 (인터뷰 확인 전)"
+ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
 
-QUEUE_SERIES = (("printer_queue_mean", "프린터", "#1e40af"), ("washing_queue_mean", "세척기", "#0d9488"),
-                ("uv_queue_mean", "UV기", "#a16207"))
+QUEUE_SERIES = (("printer_queue_mean", "Printer", "#1e40af"), ("washing_queue_mean", "Washer", "#0d9488"),
+                ("uv_queue_mean", "UV curer", "#a16207"))
+STAGE_LABELS = [STAGE_EN[key] for key, _ in ORDER_STAGES]
 
 
-@st.cache_resource(show_spinner="시뮬레이션 실행 중...", max_entries=8)
-def get_result(scenario, weeks, seed, rule):
+@st.cache_resource(show_spinner="Running simulation...", max_entries=8)
+def get_result(scenario, weeks, seed, rule, limits=None, workers=None):
     """같은 설정이면 다시 돌리지 않고 캐시된 SimulationResult 를 쓴다 (Replay·주문 추적용 이벤트 로그 포함)."""
-    return data.run(scenario, weeks, seed, rule)
+    return data.run(scenario, weeks, seed, rule, limits, workers)
 
 
-@st.cache_data(show_spinner="KPI 계산 중...")
-def load(scenario, weeks, seed, rule):
-    return data.summarize(get_result(scenario, weeks, seed, rule))
+@st.cache_data(show_spinner="Computing KPIs...")
+def load(scenario, weeks, seed, rule, limits=None, workers=None):
+    return data.summarize(get_result(scenario, weeks, seed, rule, limits, workers))
 
 
-@st.cache_data(show_spinner="Replay 프레임 계산 중...", max_entries=32)
+@st.cache_data(show_spinner="Building replay frames...", max_entries=32)
 def load_replay(params, step_min):
     res = get_result(*params)
     return data.replay_states(res, data.replay_times_all(step_min, res.end_time))
 
 
-@st.cache_data(show_spinner="실시간 Replay 프레임 계산 중...", max_entries=16)
+@st.cache_data(show_spinner="Building real-time replay frames...", max_entries=16)
 def load_replay_window(params, start_h, dur_h):
     res = get_result(*params)
     states = data.replay_states(res, data.replay_times_window(start_h, dur_h, 1, res.end_time))
     return states, data.replay_tracks(res, start_h, min(start_h + dur_h, res.end_time))
-
-
-def embed_html(html, height):
-    """HTML 한 장을 iframe 으로 띄움. st.iframe 이 없는 이전 streamlit 이면 components.html (삭제 예고된 기존 방식)."""
-    if hasattr(st, "iframe"):
-        st.iframe(html, height=height)
-    else:
-        import streamlit.components.v1 as components
-        components.html(html, height=height)
 
 
 def pct(x):
@@ -79,8 +77,13 @@ def num(x, unit="", digits=1):
     return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:.{digits}f}{unit}"
 
 
+def tip(text):
+    """그래프·표 아래 설명 (무엇을 보여주는지 · 계산 방법 · 읽는 법)."""
+    st.caption("💡 " + text)
+
+
 def time_ticks(t_end):
-    """x축 눈금: 하루 00:00 (기간이 길면 간격을 넓힘), 라벨은 format_time."""
+    """x축 눈금: 하루 00:00 (기간이 길면 간격을 넓힘), 라벨은 fmt_time."""
     days = t_end / 24
     step = 12 if days <= 8 else (24 if days <= 15 else 48)
     vals, t = [0.0], 24 - 9.0                         # t=0 = Day 1 09:00 -> 첫 자정 = t 15
@@ -88,7 +91,7 @@ def time_ticks(t_end):
         if (t + 9) % step == 0:
             vals.append(t)
         t += 12
-    return vals, [format_time(v) for v in vals]
+    return vals, [fmt_time(v) for v in vals]
 
 
 def line_chart(df, cols, title, yfmt=None, height=260):
@@ -99,7 +102,7 @@ def line_chart(df, cols, title, yfmt=None, height=260):
     fig.update_layout(title=title, height=height, margin=dict(l=10, r=10, t=40, b=10),
                       hovermode="x unified", showlegend=len(cols) > 1,
                       legend=dict(orientation="h", y=1.02, x=1, xanchor="right", yanchor="bottom"))
-    fig.update_xaxes(title="일차 (Day)", dtick=1, showgrid=False)
+    fig.update_xaxes(title="Day", dtick=1, showgrid=False)
     fig.update_yaxes(gridcolor="rgba(128,128,128,0.2)", rangemode="tozero", tickformat=yfmt)
     return fig
 
@@ -129,151 +132,327 @@ def gantt(phases, units, t_end):
 
 def stage_chart(stages):
     """주문 단계별 평균 시간 (달력 h) — 단일 계열 가로 막대, 값 직접 표시."""
-    labels = [label for _, label in ORDER_STAGES]
     means = [float(stages[key].mean()) for key, _ in ORDER_STAGES]
     fig = go.Figure(go.Bar(
-        y=labels, x=means, orientation="h", marker=dict(color="#1e40af", line=dict(width=0)),
+        y=STAGE_LABELS, x=means, orientation="h", marker=dict(color="#1e40af", line=dict(width=0)),
         text=[f"{m:.1f}h" for m in means], textposition="outside", cliponaxis=False,
         hovertemplate="%{y}: %{x:.2f}h<extra></extra>",
     ))
     fig.update_layout(height=260, margin=dict(l=10, r=40, t=10, b=10), showlegend=False)
-    fig.update_xaxes(title="평균 시간 (달력 h)", gridcolor="rgba(128,128,128,0.2)", rangemode="tozero")
-    fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(labels)))
+    fig.update_xaxes(title="Mean time (calendar h)", gridcolor="rgba(128,128,128,0.2)", rangemode="tozero")
+    fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(STAGE_LABELS)))
     return fig
+
+
+def wip_explainer(k):
+    """WIP 계산 방법 (교수 질문: 왜 평균인지, 프로그램 내부 값인지 출력 결과인지)."""
+    with st.expander("How is WIP calculated?"):
+        st.markdown(
+            "- **What:** WIP = number of orders inside the system (arrived but not yet packed).\n"
+            "- **Source:** computed **inside the program** from each order's arrival and completion time "
+            "(`src/analysis/kpi.py`), not from the exported CSV files. The CSV files are produced from the same records.\n"
+            "- **Why an average:** WIP changes at every arrival and completion, so one snapshot depends on when you look. "
+            "We report the **time-weighted average** (each WIP level is weighted by how long it lasted) "
+            "and also the **maximum**.\n"
+            f"- **This run:** time-weighted mean **{num(k['wip_mean'], '', 1)}**, max **{num(k.get('wip_max'), '', 0)}**.\n"
+            f"- **Cross-check (Little's law, WIP = λ·W):** {num(k.get('wip_little'), '', 1)}. "
+            "The two agree within ~10% on runs of 4 weeks or longer; short runs start with an empty factory "
+            "and end with unfinished orders, so they differ more (see the Validation tab).\n"
+            f"- **With a WIP limit:** WIP above = backlog (received, waiting for a free slot, mean "
+            f"{num(k.get('backlog_mean'), '', 1)}) + orders on the floor (released → done, mean "
+            f"{num(k.get('wip_floor_mean'), '', 1)}, max {num(k.get('wip_floor_max'), '', 0)}). "
+            "Without a limit the backlog is 0.")
 
 
 def replay3d_section(params, p_weeks, end_time, realtime_allowed):
     """3D 공장 Replay. 개발자용은 실시간(이벤트 기반) 모드 선택 가능."""
-    st.caption("⚠️ 방 배치(위치·크기)는 화면용 임의 배치입니다 — 실제 공장 배치는 인터뷰 확인 필요. "
-               "접수·작업 배정·배치 구성·출력 대기 주문은 실물이 없어 방에 두지 않고 왼쪽 위 '실물 없음(전산)' 에 숫자로 표시합니다.")
-    modes = ["전체 기간 (빠르게)", "실시간 (1초 = 1초, 이동 검증)"] if realtime_allowed else ["전체 기간 (빠르게)"]
-    mode3d = st.radio("재생 모드", modes, horizontal=True, key="mode3d",
-                      help="실시간: 고른 구간을 현실 시간 그대로. 작업자는 이동 이벤트 시각 그대로 움직이고, "
-                           "AMR·선반도 표시. 이동 이벤트 없이 위치가 바뀌면 ⚡ 순간이동으로 표시") if len(modes) > 1 else modes[0]
+    tip("Layout approximated from the LINCSOLUTION factory picture (positions in dashboard/layout.json). "
+        "Machine looks are approximations of public photos; SL-1600 / SL-2300 sizes are estimates. "
+        "SLA machine state = LED colour; grey see-through = machine not in the model. "
+        "Orders with no physical part yet (received, job assignment, batch forming, waiting to print) "
+        "are counted top-left as 'Not physical yet'.")
+    modes = ["Whole period (fast)", "Real time (1 s = 1 s, move check)"] if realtime_allowed else ["Whole period (fast)"]
+    mode3d = st.radio("Replay mode", modes, horizontal=True, key="mode3d",
+                      help="Real time: plays the chosen window at real speed. Workers move exactly at their event times; "
+                           "AMRs and door shelves are shown. A location change without a move event is flagged as ⚡ teleport"
+                      ) if len(modes) > 1 else modes[0]
     tracks = None
-    if mode3d.startswith("전체"):
-        step3d = st.select_slider("시간 간격", options=[15, 30, 60, 120], value=30 if p_weeks == 1 else 60,
-                                  format_func=lambda m: f"{m}분", key="step3d",
-                                  help="간격이 짧을수록 부드럽지만 프레임이 많아져 느려집니다 (기간이 길면 60분 이상 권장)")
+    if mode3d.startswith("Whole"):
+        step3d = st.select_slider("Time step", options=[15, 30, 60, 120], value=30 if p_weeks == 1 else 60,
+                                  format_func=lambda m: f"{m} min", key="step3d",
+                                  help="Shorter steps are smoother but need more frames (use 60 min or more for long runs)")
         states3d = load_replay(params, step3d)
         html_kw = {"frame_ms": 400}
     else:
         n_days = int((end_time + START_HOUR) // 24) + 1
         c1, c2, c3 = st.columns(3)
-        day3d = c1.number_input("시작 날짜 (Day)", min_value=1, max_value=n_days, value=min(2, n_days), key="day3d")
-        clock3d = c2.time_input("시작 시각", value=dt.time(10, 0), step=dt.timedelta(minutes=10), key="clock3d")
-        dur3d = c3.select_slider("구간 길이", options=[0.5, 1, 2, 4, 8], value=1, key="dur3d",
-                                 format_func=lambda h: f"{int(h * 60)}분" if h < 1 else f"{h:g}시간",
-                                 help="구간이 길수록 프레임 계산이 오래 걸립니다")
+        day3d = c1.number_input("Start day", min_value=1, max_value=n_days, value=min(2, n_days), key="day3d")
+        clock3d = c2.time_input("Start time", value=dt.time(10, 0), step=dt.timedelta(minutes=10), key="clock3d")
+        dur3d = c3.select_slider("Window length", options=[0.5, 1, 2, 4, 8], value=1, key="dur3d",
+                                 format_func=lambda h: f"{int(h * 60)} min" if h < 1 else f"{h:g} h",
+                                 help="Longer windows take longer to prepare")
         start_h = (day3d - 1) * 24 + clock3d.hour + clock3d.minute / 60 - START_HOUR
         if not 0 <= start_h < end_time:
-            st.warning(f"시작 시각이 시뮬레이션 기간({format_time(0)} ~ {format_time(end_time)}) 밖입니다.")
+            st.warning(f"Start time is outside the simulated period ({fmt_time(0)} – {fmt_time(end_time)}).")
             return
         states3d, tracks = load_replay_window(params, round(start_h, 6), dur3d)
         html_kw = {"frame_ms": 60_000, "speeds": REALTIME_SPEEDS, "tracks": tracks}
-        st.caption(f"{format_time(start_h)} 부터 {len(states3d) - 1}분 · 작업자 위치·설비 상태는 이벤트 시각 그대로 "
-                   "(방별 주문 수만 1분 간격). 작업자는 다른 위치의 작업을 하러 갈 때 빈손으로, 운반할 때는 짐(주황 상자)을 "
-                   "들고 걷습니다. AMR 은 복도에서만 문 앞 선반 사이를 오갑니다 (적재·하역 동안 정지). "
-                   f"이 구간 ⚡ 순간이동 {len(tracks['jumps'])}건 (0 이 정상).")
+        tip(f"From {fmt_time(start_h)}, {len(states3d) - 1} min. Worker positions and machine states follow event times "
+            "exactly (order counts per room are sampled every minute). Workers walk empty-handed to a new task and carry "
+            "an orange box when transporting. AMRs drive only in the corridor between door shelves (stopping to load / unload). "
+            f"Teleports in this window: {len(tracks['jumps'])} (0 is correct).")
     if not states3d:
-        st.info("재생할 시뮬레이션 구간이 없습니다.")
+        st.info("No simulated period to replay.")
         return
-    embed_html(replay3d_html(states3d, height=760, **html_kw), height=775)
-    st.caption("▶ 재생 · 속도 버튼 · 슬라이더로 이동 (D1·D2… = 그 날짜 시작). "
-               "마우스 드래그 = 회전, 휠 = 확대/축소, 오른쪽 드래그(Shift+드래그) = 이동, "
-               "설비·작업자·방에 마우스를 올리면 상태가 보입니다. "
-               "주문 상자: 남색 = 작업 중, 주황 = 대기.")
+    components.html(replay3d_html(states3d, height=760, **html_kw), height=775)
+    tip("▶ Play, speed buttons or slider (D1, D2 … = start of that day). Drag = rotate, wheel = zoom, "
+        "right-drag (or Shift+drag) = pan, hover a machine / worker / room for details. "
+        "Order boxes: navy = in work, orange = waiting.")
+
+
+MODE_LABELS = {"dedicated": "Dedicated — everyone does only their main skill",
+               "cross": "Cross-trained — main skill first, help other skills when idle",
+               "pooled": "Pooled — no fixed roles: the next task goes to the nearest free worker who has the skill"}
+DEFAULT_ROOM = "(main skill room)"
+
+
+def default_roster():
+    """parameters.py 기본값 -> 사이드바 사람 명단 (한 줄 = 한 사람)."""
+    d_counts, _, _, d_homes, d_ov, _ = DEFAULT_WORKERS
+    over = {w: (h, sp, sk) for w, h, sp, sk in d_ov}
+    rows = []
+    for (role, _, label), n in zip(data.WORKER_ROLES, d_counts):
+        for w in worker_ids(role, n):
+            h, sp, sk = over.get(w, (None, 1.0, ()))
+            row = {"Main skill": label}
+            row.update({col: (r == role or r in sk) for r, col in data.SKILL_COLUMNS})
+            row.update({"Speed ×": float(sp), "Start room": h or DEFAULT_ROOM})
+            rows.append(row)
+    return rows
+
+
+def worker_inputs():
+    """
+    사이드바 Workers [교수 피드백 7: 사람 수·속도·위치를 고정하지 않음 + 적재적소 배치].
+      - 배치 방식: Dedicated / Cross-trained / Pooled
+      - 사람 명단 표: 한 줄 = 한 사람 (줄 추가·삭제 = 인원 변경), 주 기술 · 할 수 있는 일 · 속도 배율 · 시작 방
+    반환 = data.workers_key 형식 튜플 (캐시 키). 입력이 잘못되면 None (Run 비활성).
+    """
+    d_counts, d_walk, d_carry, d_homes, d_ov, d_mode = DEFAULT_WORKERS
+    modes = list(MODE_LABELS)
+    mode = st.radio("How work is assigned", modes, index=modes.index(d_mode), key="wk_mode",
+                    format_func=lambda m: MODE_LABELS[m].split(" — ")[0],
+                    help="\n\n".join(MODE_LABELS.values()))
+    st.caption(MODE_LABELS[mode])
+    walk = st.number_input("Walking speed (m/s)", min_value=0.3, max_value=2.0, value=float(d_walk), step=0.1,
+                           format="%.2f", key="wk_walk", help="Empty-handed walking speed of a standard worker")
+    carry = st.number_input("Carrying speed (m/s)", min_value=0.3, max_value=2.0, value=float(d_carry), step=0.1,
+                            format="%.2f", key="wk_carry", help="Walking speed while carrying parts")
+    st.caption("Team list — one row per person. Add / delete rows to change the headcount. Tick every task a person "
+               "can do (the main skill is always included). Speed × 1.0 = standard, 0.8 = 20 % slower.")
+    labels = [label for _, _, label in data.WORKER_ROLES]
+    cols = {"Main skill": st.column_config.SelectboxColumn(options=labels, required=True, default=labels[1],
+                                                           help="Gives the worker ID (JA / PP / QI / PK) and, "
+                                                                "in Dedicated / Cross-trained mode, the own role")}
+    cols.update({col: st.column_config.CheckboxColumn(default=False) for _, col in data.SKILL_COLUMNS})
+    cols["Speed ×"] = st.column_config.NumberColumn(min_value=0.3, max_value=2.0, step=0.05, format="%.2f", default=1.0)
+    cols["Start room"] = st.column_config.SelectboxColumn(options=[DEFAULT_ROOM] + list(data.WORKER_ROOMS),
+                                                          default=DEFAULT_ROOM)
+    roster = st.data_editor(pd.DataFrame(default_roster()), key="wk_roster", num_rows="dynamic", hide_index=True,
+                            width="stretch", column_config=cols)
+
+    role_by_label = {label: role for role, _, label in data.WORKER_ROLES}
+    home_of = {role: h for (role, _, _), h in zip(data.WORKER_ROLES, d_homes)}
+    people = {role: [] for role, _, _ in data.WORKER_ROLES}            # 주 기술별 사람 (명단 순서)
+    for r in roster.to_dict("records"):
+        main = role_by_label.get(r.get("Main skill"))
+        if main is None:
+            continue                                                    # 비어 있는 새 줄
+        skills = tuple(role for role, col in data.SKILL_COLUMNS if r.get(col) is True and role != main)
+        sp = r.get("Speed ×")
+        sp = 1.0 if sp is None or (isinstance(sp, float) and math.isnan(sp)) else float(sp)
+        room = r.get("Start room")
+        room = room if room in data.WORKER_ROOMS and room != home_of[main] else None
+        people[main].append((room, sp, skills))
+    counts, ov = [], []
+    for role, _, _ in data.WORKER_ROLES:
+        counts.append(len(people[role]))
+        for w, (room, sp, skills) in zip(worker_ids(role, len(people[role])), people[role]):
+            if mode == "dedicated":
+                skills = ()                                             # Dedicated: 다른 기술은 쓰지 않음
+            if room or sp != 1.0 or skills:
+                ov.append((w, room, sp, skills))
+    workers = (tuple(counts), float(walk), float(carry), tuple(d_homes), tuple(sorted(ov)), mode)
+
+    # 입력 검사: 꼭 필요한 일(작업 배정·후공정·검사)마다 맡을 사람이 있어야 함
+    can = {role: n > 0 for (role, _, _), n in zip(data.WORKER_ROLES, counts)}
+    if mode == "pooled":
+        for _, _, _, skills in ov:
+            for s_ in skills:
+                can[s_] = True
+    missing = [label for role, _, label in data.WORKER_ROLES[:3] if not can[role]]
+    total = sum(counts)
+    ids = ", ".join(f"{p}×{n}" for p, n in zip(("JA", "PP", "QI", "PK"), counts) if n)
+    st.caption(f"Team: **{total} people** ({ids or 'none'})"
+               + (" · packing is done by inspectors (no one can pack)" if not (can["packers"]) else ""))
+    if missing:
+        need = ("someone who can do" if mode == "pooled" else "at least one person whose main skill is")
+        st.error(f"Add {need}: {', '.join(missing)}.")
+        return None
+    extra = any(r.get(col) is True and role_by_label.get(r.get("Main skill")) not in (None, role)
+                for r in roster.to_dict("records") for role, col in data.SKILL_COLUMNS)
+    if mode == "dedicated" and extra:
+        st.caption("Extra skills are ignored in Dedicated mode — choose Cross-trained or Pooled to use them.")
+    return workers
+
+
+def workers_text(w):
+    """캡션용 작업자 설정 요약 (예: 'Pooled · 7 people (JA 3 · PP 3 · QI 1) · walk 1 / carry 0.8 m/s · PP2 ×0.8')."""
+    counts, walk, carry, _, ov, mode = w
+    short = ("JA", "PP", "QI", "PK")
+    role_short = {role: p for (role, _, _), p in zip(data.WORKER_ROLES, short)}
+    text = (f"{MODE_LABELS[mode].split(' — ')[0]} · {sum(counts)} people ("
+            + " · ".join(f"{p} {n}" for p, n in zip(short, counts) if n) + f") · walk {walk:g} / carry {carry:g} m/s")
+    custom = [wid + (f" ×{sp:g}" if sp != 1.0 else "") + (f" @{h}" if h else "")
+              + "".join(f" +{role_short.get(r, r)}" for r in sk) for wid, h, sp, sk in ov]
+    return text + (" · " + ", ".join(custom) if custom else "")
 
 
 # ------------------------------------------------------------------ 화면
-st.set_page_config(page_title="VPP 디지털 트윈 대시보드", layout="wide")
+st.set_page_config(page_title="VPP Digital Twin Dashboard", layout="wide")
 st.warning(f"⚠️ {ASSUMPTION_NOTE}")
-st.title("VPP 디지털 트윈 대시보드")
+st.title("VPP Digital Twin Dashboard")
 
 default_rule = SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE
+DEFAULT_LIMITS = data.default_limits()
+DEFAULT_WORKERS = data.default_workers()
+# (설정 키, 화면 이름, 최소값, 처음 켰을 때 값, 설명) — 처음 값 = 민감도 분석의 권장값 (src/experiments/queue_limits.py)
+LIMIT_INPUTS = (
+    ("SPARE_BUILD_PLATFORMS", "Spare build platforms", 0, 1,
+     "Empty platforms besides the one on each printer. A finished platform is free again only after part removal; "
+     "with no empty platform the printer stays Blocked."),
+    ("WIP_LIMIT", "WIP limit (orders on the floor)", 1, 225,
+     "CONWIP: an order needs a free slot to start job assignment; it waits at reception (not rejected) otherwise."),
+    ("WASH_BUFFER_PARTS", "Washer shelf (parts)", 1, 40,
+     "Parts may leave the build platform only if the shelf in front of the washer has room."),
+    ("UV_BUFFER_PARTS", "UV shelf (parts)", 1, 45,
+     "A batch starts washing only if the shelf in front of the UV curer has room."),
+)
 rules = list(RULES)
 with st.sidebar:
-    view = st.radio("화면", ["고객용 (요약)", "개발자용 (검증)"], key="view",
-                    help="고객용 = 요약 지표 중심, 개발자용 = 설비·작업자별 세부 지표와 로직 검증")
-    DEV = view.startswith("개발자")
-    st.header("실행 설정")
-    scenario = st.selectbox("시나리오", data.SCENARIO_OPTIONS,
-                            help="Rush Order 는 프리셋 (Normal 도착률 + 긴급 주문 비율 30%, 가정값)")
-    weeks = st.slider("기간(주)", 1, 4, 1, help="워밍업 없이 N주 실행 (KPI 에 초기 빈 공장 상태 포함)")
-    seed = st.number_input("시드", min_value=0, value=42, step=1)
-    rule = st.selectbox("프린터 순서 규칙", rules, index=rules.index(default_rule))
-    if st.button("실행", type="primary", width="stretch"):
-        st.session_state["params"] = (scenario, int(weeks), int(seed), rule)
+    view = st.radio("View", ["Customer (summary)", "Developer (validation)"], key="view",
+                    help="Customer = headline KPIs; Developer = per-machine / per-worker details and logic checks")
+    DEV = view.startswith("Developer")
+    st.header("Run settings")
+    scenario = st.selectbox("Scenario", data.SCENARIO_OPTIONS,
+                            help="Presets: Rush Order = Normal arrival rate + 30% urgent orders (assumed); "
+                                 "With Limits = Normal + suggested queue / buffer limits (assumed)")
+    weeks = st.slider("Period (weeks)", 1, 4, 1, help="Runs N weeks with no warm-up (KPIs include the empty start)")
+    seed = st.number_input("Random seed", min_value=0, value=42, step=1,
+                           help="Same seed = identical result. Change it to see how much results vary.")
+    rule = st.selectbox("Printer dispatch rule", rules, index=rules.index(default_rule))
+    with st.expander("Queue / buffer limits"):
+        st.caption("Unticked = no limit (unlimited queue). Defaults come from config/parameters.py; "
+                   "the 'With Limits' scenario starts with the suggested values ticked.")
+        sc_limits, sc_tag = data.scenario_limits(scenario), "".join(ch for ch in scenario if ch.isalnum())
+        limits = []
+        for key, label, low, start, hint in LIMIT_INPUTS:
+            d = sc_limits[data.LIMIT_KEYS.index(key)]
+            on = st.checkbox(label, value=d is not None, key=f"lim_on_{key}_{sc_tag}", help=hint)   # key per scenario -> defaults reset on change
+            v = st.number_input(f"{label} value", min_value=low, value=int(d if d is not None else start), step=1,
+                                key=f"lim_v_{key}_{sc_tag}", label_visibility="collapsed", disabled=not on)
+            limits.append(int(v) if on else None)
+        limits = tuple(limits)
+    with st.expander("Workers (team · skills · speed · start room)", expanded=False):
+        workers = worker_inputs()
+    if st.button("Run", type="primary", width="stretch", disabled=workers is None,
+                 help="Fix the Workers settings first" if workers is None else None):
+        st.session_state["params"] = (scenario, int(weeks), int(seed), rule, limits, workers)
 
 params = st.session_state.get("params")
+if params is not None and len(params) == 4:                  # 예전 세션 (상한 도입 전)
+    params = (*params, DEFAULT_LIMITS)
+if params is not None and len(params) == 5:                  # 예전 세션 (작업자 설정 도입 전)
+    params = (*params, DEFAULT_WORKERS)
+if params is not None and len(params[5]) != len(DEFAULT_WORKERS):  # 예전 세션 (배치 방식 도입 전)
+    params = (*params[:5], DEFAULT_WORKERS)
 if params is None:
-    st.info("왼쪽 사이드바에서 설정을 고른 뒤 [실행] 을 누르세요.")
+    st.info("Choose settings in the left sidebar and press [Run].")
     st.stop()
 
 s = load(*params)
 k = s["kpis"]
-p_scenario, p_weeks, p_seed, p_rule = params
-st.caption(f"시나리오 **{p_scenario}** · 기간 **{p_weeks}주** · 시드 **{p_seed}** · 프린터 순서 규칙 **{p_rule}** · "
-           f"도착률 λ {s['arrival_rate']:.1f}건/주 · 주문 {s['n_orders']}건 · 배치 {s['n_batches']}개 · "
-           f"종료 {format_time(s['end_time'])}")
-if params != (scenario, int(weeks), int(seed), rule):
-    st.caption("사이드바 설정이 바뀌었습니다. [실행] 을 눌러야 결과에 반영됩니다.")
+p_scenario, p_weeks, p_seed, p_rule, p_limits, p_workers = params
+lim_text = ", ".join(f"{lbl} {v}" for (key, lbl, *_), v in zip(LIMIT_INPUTS, p_limits) if v is not None) or "none"
+st.caption(f"Scenario **{p_scenario}** · period **{p_weeks} wk** · seed **{p_seed}** · dispatch rule **{p_rule}** · "
+           f"arrival rate λ {s['arrival_rate']:.1f} orders/wk · {s['n_orders']} orders · {s['n_batches']} batches · "
+           f"end {fmt_time(s['end_time'])} · queue limits: {lim_text} · workers: {workers_text(p_workers)}")
+if params != (scenario, int(weeks), int(seed), rule, limits, workers):
+    st.caption("Sidebar settings changed — press [Run] to apply them.")
 
 # ------------------------------------------------------------------ 고객용 (요약)
 if not DEV:
-    tab_sum, tab_3d = st.tabs(["요약", "3D 공장 Replay"])
+    tab_sum, tab_3d = st.tabs(["Summary", "3D Factory Replay"])
     with tab_sum:
         c = st.columns(4)
-        c[0].metric("주당 처리량", num(k["throughput_per_week"], "건"), help="한 주에 완료된 주문 수")
-        c[1].metric("납기 준수율", pct(k["on_time_all"]), help="납기 안에 완료된 주문 비율 (미완료인데 납기가 지난 주문은 지연)")
-        c[2].metric("평균 리드타임", num(k["lead_work_h_mean"] / 8 if k["lead_work_h_mean"] == k["lead_work_h_mean"]
-                                          else float("nan"), "근무일", 1), help="주문 접수 -> 포장 완료, 근무일(8h) 기준")
-        c[3].metric("진행 중 주문 (평균)", num(k["wip_mean"], "건", 0))
+        c[0].metric("Throughput per week", num(k["throughput_per_week"], " orders"), help="Orders completed per week")
+        c[1].metric("On-time rate", pct(k["on_time_all"]),
+                    help="Share of orders finished by the due date (open orders past their due date count as late)")
+        c[2].metric("Mean lead time", num(k["lead_work_h_mean"] / 8 if k["lead_work_h_mean"] == k["lead_work_h_mean"]
+                                          else float("nan"), " working days", 1),
+                    help="Order received → packed, in 8-hour working days")
+        c[3].metric("Orders in progress (WIP, time-avg)", num(k["wip_mean"], "", 0),
+                    help="Time-weighted average number of orders inside the factory (see 'How is WIP calculated?')")
         c = st.columns(4)
-        c[0].metric("납기 준수율 (일반)", pct(k["on_time_normal"]))
-        c[1].metric("납기 준수율 (긴급)", pct(k["on_time_urgent"]))
-        c[2].metric("생산 시작 전 대기", num(k["stage_pre_print_h_mean"], "h"),
-                    help="접수 -> 출력 시작 (작업 배정 + 빌드플레이트 채우기 + 프린터 대기), 달력시간")
-        c[3].metric("생산 시작 후 납품까지", num(k["stage_after_start_h_mean"], "h"),
-                    help="출력 시작 -> 포장 완료 (출력 + 후공정 + 검사·포장, 밤·주말 포함 달력시간)")
+        c[0].metric("On-time rate (normal)", pct(k["on_time_normal"]))
+        c[1].metric("On-time rate (urgent)", pct(k["on_time_urgent"]))
+        c[2].metric("Wait before production", num(k["stage_pre_print_h_mean"], " h"),
+                    help="Received → print start (job assignment + build-plate filling + printer queue), calendar time")
+        c[3].metric("Production start → delivery", num(k["stage_after_start_h_mean"], " h"),
+                    help="Print start → packed (printing + post-processing + inspection / packing, incl. nights and weekends)")
+        wip_explainer(k)
         if not s["stages"].empty:
-            st.subheader("주문이 어디서 시간을 쓰나요? (단계별 평균)")
+            st.subheader("Where do orders spend their time? (mean per stage)")
             st.plotly_chart(stage_chart(s["stages"]), width="stretch", config={"displayModeBar": False})
-            st.caption("후공정(세척·UV·후처리)은 근무시간에만 진행되어 저녁에 출력이 끝난 주문은 다음 날 아침까지 기다립니다.")
+            tip("Average calendar hours per stage for completed orders. Post-processing (wash, UV, finishing) runs only in "
+                "working hours, so parts that finish printing in the evening wait until the next morning.")
         if not s["daily"].empty:
-            st.plotly_chart(line_chart(s["daily"], [("throughput", "처리량", "#1e40af")], "일별 완료 주문 수"),
+            st.plotly_chart(line_chart(s["daily"], [("throughput", "Throughput", "#1e40af")], "Orders completed per day"),
                             width="stretch")
+            tip("Orders packed on each calendar day. Saturdays and Sundays are low: the model works Mon–Fri, "
+                "and only printing runs unattended.")
     with tab_3d:
         replay3d_section(params, p_weeks, s["end_time"], realtime_allowed=False)
     st.stop()
 
 # ------------------------------------------------------------------ 개발자용 (검증)
 (tab_kpi, tab_units, tab_stage, tab_trend, tab_machine, tab_replay, tab_replay3d, tab_check) = st.tabs(
-    ["KPI 상세", "설비·작업자 상세", "주문 대기시간 분해", "시간 추이", "장비 상태 타임라인", "2D 공장 Replay",
-     "3D 공장 Replay", "검증"])
+    ["KPI details", "Machines & workers", "Order wait breakdown", "Trends", "Machine state timeline", "2D Factory Replay",
+     "3D Factory Replay", "Validation"])
 
 # ------------------------------------------------------------------ 1. KPI 요약
 with tab_kpi:
     c = st.columns(4)
-    c[0].metric("처리량", num(k["throughput_per_week"], "건/주"))
-    c[1].metric("프린터 부하율 ρ", pct(k["printer_rho"]),
-                help="주당 출력시간 / 유효 처리용량 (정의 B)")
-    c[1].caption(f"유효 용량({s['printer_capacity_h']:.1f}h/주) 대비")
-    c[2].metric("평균 WIP", num(k["wip_mean"], "건"))
-    c[3].metric("재출력 비율", pct(k["rework_share_printed"]), help="출력된 부품 중 재출력 부품 비중")
+    c[0].metric("Throughput", num(k["throughput_per_week"], " orders/wk"))
+    c[1].metric("Printer load ρ", pct(k["printer_rho"]),
+                help="Weekly printing hours / effective printer capacity (definition B)")
+    c[1].caption(f"vs effective capacity {s['printer_capacity_h']:.1f} h/wk")
+    c[2].metric("WIP (time-avg)", num(k["wip_mean"]), help=f"Max WIP {num(k.get('wip_max'), '', 0)}")
+    c[3].metric("Reprint share", pct(k["rework_share_printed"]), help="Share of printed parts that are reprints")
 
     c = st.columns(4)
-    c[0].metric("리드타임 (근무시간)", num(k["lead_work_h_mean"], "h", 2), help="도착→완료, 근무시간 기준 평균")
-    c[1].metric("리드타임 (달력)", num(k["lead_calendar_h_mean"], "h", 2), help="도착→완료, 달력시간 기준 평균")
-    c[2].metric("납기 준수율 (일반)", pct(k["on_time_normal"]))
-    c[3].metric("납기 준수율 (긴급)", pct(k["on_time_urgent"]))
+    c[0].metric("Lead time (working h)", num(k["lead_work_h_mean"], " h", 2), help="Arrival → completion, working-hour average")
+    c[1].metric("Lead time (calendar h)", num(k["lead_calendar_h_mean"], " h", 2), help="Arrival → completion, calendar-hour average")
+    c[2].metric("On-time rate (normal)", pct(k["on_time_normal"]))
+    c[3].metric("On-time rate (urgent)", pct(k["on_time_urgent"]))
+    wip_explainer(k)
 
-    st.subheader("자원별 가동률 · 평균 대기")
+    st.subheader("Utilization and mean wait per resource")
     bn_name, bn_val = s["bottleneck"]
     if bn_name:
         bn_label = data.RESOURCE_LABELS.get(bn_name, bn_name)
-        basis = "부하율 ρ" if bn_name == "vpp_printers" else "가동률"
-        st.error(f"🔺 병목 자원: **{bn_label}** — {basis} {bn_val:.1%}")
+        basis = "load ρ" if bn_name == "vpp_printers" else "utilization"
+        st.error(f"🔺 Bottleneck: **{bn_label}** — {basis} {bn_val:.1%}")
 
     res_df = s["resources"]
 
@@ -283,145 +462,221 @@ with tab_kpi:
 
     st.dataframe(
         res_df.style.apply(_highlight, axis=1).format(
-            {"가동률": "{:.1%}", "병목 비교값": "{:.1%}", "평균 대기(h)": "{:.2f}", "평균 대기열": "{:.2f}"},
+            {"Utilization": "{:.1%}", "Bottleneck metric": "{:.1%}", "Mean wait (h)": "{:.2f}", "Mean queue": "{:.2f}"},
             na_rep="-"),
         hide_index=True, width="stretch", column_order=[c for c in res_df.columns if c != "resource"])
-    st.caption("병목 비교값: 프린터는 부하율 ρ (유효 용량 대비), 나머지는 가동률. "
-               "판정 기준 <50% 여유 · 50~70% 주의 · ≥70% 위험. "
-               "프린터 가동률은 무인운전 시 달력시간 기준, 그 외 자원은 근무시간 기준.")
-    st.caption("설비 대별·작업자 개인별 값은 '설비·작업자 상세' 탭.")
+    tip("Bottleneck metric: load ρ for printers (vs effective capacity), utilization for everything else. "
+        "Zones: <50% Safe · 50–70% Caution · ≥70% Critical (Hopp & Spearman). "
+        "Printer utilization uses calendar time (unattended printing); other resources use working hours. "
+        "Mean queue = time-weighted average number of batches / loads / requests waiting.")
+    st.caption("Per-unit and per-worker values are in the 'Machines & workers' tab.")
+
+    st.subheader("Queue / buffer limits")
+    if all(v is None for v in p_limits):
+        st.caption("No limits set — every queue is unlimited. Set them under 'Queue / buffer limits' in the sidebar.")
+    c = st.columns(5)
+    c[0].metric("Backlog (mean)", num(k.get("backlog_mean"), "", 1),
+                help="Orders received but waiting for a WIP slot (only with a WIP limit)")
+    c[1].metric("Orders on floor (max)", num(k.get("wip_floor_max"), "", 0),
+                help=f"Released → completed. WIP limit: {p_limits[1] if p_limits[1] is not None else 'none'}")
+    c[2].metric("Printer Blocked", num(k.get("printer_blocked_h_per_week"), " h/wk", 1),
+                help="Hours per week (all printers) a finished printer waited for an empty build platform")
+    c[3].metric("Washer shelf full", num(k.get("wash_buffer_full_per_week"), " /wk", 1),
+                help=f"Batches that had to wait for washer-shelf room (mean wait {num(k.get('wash_buffer_wait_h_mean'), ' h', 2)})")
+    c[4].metric("UV shelf full", num(k.get("uv_buffer_full_per_week"), " /wk", 1),
+                help=f"Batches that had to wait for UV-shelf room (mean wait {num(k.get('uv_buffer_wait_h_mean'), ' h', 2)})")
+    tip("A limit is doing its job when these numbers are above 0 while throughput and lead time stay close to the "
+        "unlimited run. Printer Blocked is mostly overnight: a print that ends at night keeps its platform until "
+        "part removal next morning, and printers are only loaded in working hours anyway.")
+    sens = os.path.join(ROOT, "outputs", "queue_limits.csv")
+    if os.path.exists(sens):
+        with st.expander("How were the suggested limit values chosen? (sensitivity study)"):
+            import pandas as pd
+            df = pd.read_csv(sens)
+            st.dataframe(df, hide_index=True, width="stretch")
+            tip("Each row = one limit value (others unlimited), mean of 3 seeds × 4 weeks. Pick the tightest value "
+                "that keeps throughput, lead time and on-time rate close to 'none'. Re-run with "
+                "`python -m src.experiments.queue_limits`.")
 
 # ------------------------------------------------------------------ 2. 시간 추이
 with tab_trend:
     daily = s["daily"]
     if daily.empty:
-        st.info("일별 데이터가 없습니다.")
+        st.info("No daily data.")
     else:
         a, b = st.columns(2)
-        a.plotly_chart(line_chart(daily, [("throughput", "처리량", "#1e40af")], "일별 처리량 (완료 주문 수)"),
+        a.plotly_chart(line_chart(daily, [("throughput", "Throughput", "#1e40af")], "Daily throughput (orders completed)"),
                        width="stretch")
-        b.plotly_chart(line_chart(daily, [("wip_mean", "WIP", "#1e40af")], "일별 평균 WIP (시스템 안 주문 수)"),
+        with a:
+            tip("Orders packed per calendar day. Day 1 starts with an empty factory, so it is lower. "
+                "A sudden drop usually means a machine failure or a weekend — check the Machine state timeline.")
+        b.plotly_chart(line_chart(daily, [("wip_mean", "WIP", "#1e40af")], "Daily mean WIP (orders in the system)"),
                        width="stretch")
+        with b:
+            tip("Time-weighted average WIP within each day. Rising WIP with flat throughput means work is piling up "
+                "somewhere — compare with the queue chart below.")
         a, b = st.columns(2)
-        a.plotly_chart(line_chart(daily, QUEUE_SERIES, "일별 평균 대기열 길이 (배치·로드 수)"),
+        a.plotly_chart(line_chart(daily, QUEUE_SERIES, "Daily mean queue length (batches / loads)"),
                        width="stretch")
-        b.plotly_chart(line_chart(daily, [("printer_util", "프린터 가동률", "#1e40af")],
-                                  "일별 프린터 가동률 (달력시간 기준)", yfmt=".0%"),
+        with a:
+            tip("Average number of printer batches and washer / UV loads waiting each day (time-weighted). "
+                "The line that grows is where the bottleneck is.")
+        b.plotly_chart(line_chart(daily, [("printer_util", "Printer utilization", "#1e40af")],
+                                  "Daily printer utilization (calendar time)", yfmt=".0%"),
                        width="stretch")
-        with st.expander("일별 표"):
+        with b:
+            tip("Printing hours ÷ (printers × 24 h) per day. Dips usually come from failures, maintenance "
+                "or empty build plates waiting for orders.")
+        with st.expander("Daily table"):
             st.dataframe(daily, hide_index=True, width="stretch")
+        sudden = s["sudden"]
+        with st.expander(f"Sudden changes -> check the event log ({len(sudden)} found)", expanded=len(sudden) > 0):
+            if sudden.empty:
+                st.caption("No day-to-day jump above the thresholds (run 3+ weeks to see more days).")
+            else:
+                st.dataframe(sudden, hide_index=True, width="stretch")
+            tip("A change between working days is flagged when it is both large in absolute terms and above 25-50% (Day 1 -> 2 is "
+                "skipped: the factory starts empty; weekends are skipped, Monday is compared with Friday). 'Check first' lists clues from the log: working hours, Down / Maintenance / Blocked "
+                "hours, arrivals and batches started. It does not prove the cause - confirm in the event log below.")
+            res_log = get_result(*params)
+            day = st.selectbox("Day to inspect", daily["day"].tolist(),
+                               index=(int(sudden["Day"].iloc[0]) - 1) if not sudden.empty else 0, key="log_day")
+            groups = st.multiselect("Event types", list(data.LOG_GROUPS), default=["Machines (state changes, failures)", "Batches"],
+                                    key="log_groups")
+            log_df, n_log = data.log_window(res_log, day, tuple(g for k in groups for g in data.LOG_GROUPS[k]))
+            st.caption(f"Day {day}: {n_log} events" + (f" (first {len(log_df)} shown)" if n_log > len(log_df) else ""))
+            st.dataframe(log_df, hide_index=True, width="stretch")
+            tip("Raw event log for that day (the same rows as outputs/event_log.csv). Look for Down / Maintenance starts, "
+                "empty printers waiting for batches, or a burst of arrivals around the time the graph jumps.")
 
 # ------------------------------------------------------------------ 3. 장비 상태 타임라인
 with tab_machine:
     st.plotly_chart(gantt(s["phases"], s["units"], s["end_time"]), width="stretch")
-    st.caption("Waiting 에는 근무시간 밖에서 멈춘 세척·UV 처리(무인운전이 아닌 프린터 포함)도 들어갑니다. "
-               "차트 위에서 드래그하면 확대, 더블클릭하면 원래 범위.")
-    st.subheader("설비별 상태 누적 시간 (h)")
+    tip("One row per machine; colour = state over time (from the event log). Waiting also covers washer / UV jobs "
+        "paused outside working hours. Drag to zoom, double-click to reset.")
+    st.subheader("Hours in each state per unit")
     st.dataframe(s["state_hours"].rename(columns={k: f"{k} ({v})" for k, v in STATE_LABELS.items()}).style.format("{:.1f}"),
                  width="stretch")
+    tip("Sum of the bars above. Each row adds up to the run length.")
 
 # ------------------------------------------------------------------ 4. 2D 공장 Replay [명세서 13절]
 with tab_replay:
-    st.caption("⚠️ 방 배치(위치·크기)는 화면용 임의 배치입니다 — 모델에는 좌표가 없고 공정 → 방 이름만 있습니다. "
-               "실제 공장 배치는 인터뷰 확인 필요.")
+    tip("Room positions here are a simple schematic — the model only knows process → room names. "
+        "The 3D tab uses the factory picture layout.")
     # 날짜를 따로 고르지 않고 시뮬레이션 전체 기간(Day 1 09:00 ~ 종료)을 한 번에 연속 재생
     b, c = st.columns([2, 1])
-    step_min = b.select_slider("시간 간격", options=[15, 30, 60, 120], value=30 if p_weeks == 1 else 60,
-                               format_func=lambda m: f"{m}분",
-                               help="간격이 짧을수록 부드럽지만 프레임이 많아져 느려집니다 (기간이 길면 60분 이상 권장)")
-    speed = c.select_slider("재생 속도", options=["느리게", "보통", "빠르게", "매우 빠르게"], value="보통")
+    step_min = b.select_slider("Time step", options=[15, 30, 60, 120], value=30 if p_weeks == 1 else 60,
+                               format_func=lambda m: f"{m} min",
+                               help="Shorter steps are smoother but need more frames (use 60 min or more for long runs)")
+    speed = c.select_slider("Playback speed", options=["Slow", "Normal", "Fast", "Very fast"], value="Normal")
     n_frames = int(s["end_time"] * 60 / step_min) + 1
-    st.caption(f"전체 기간 {format_time(0)} ~ {format_time(s['end_time'])} 연속 재생 · 프레임 {n_frames}개")
+    st.caption(f"Whole period {fmt_time(0)} – {fmt_time(s['end_time'])} · {n_frames} frames")
     if n_frames > 1000:
-        st.warning("프레임이 많아 화면이 느려질 수 있습니다. 시간 간격을 늘려 보세요.")
+        st.warning("Many frames — the view may be slow. Try a longer time step.")
     states = load_replay(params, step_min)
     if not states:
-        st.info("재생할 시뮬레이션 구간이 없습니다.")
+        st.info("No simulated period to replay.")
     else:
-        frame_ms = {"느리게": 800, "보통": 400, "빠르게": 150, "매우 빠르게": 60}[speed]
+        frame_ms = {"Slow": 800, "Normal": 400, "Fast": 150, "Very fast": 60}[speed]
         st.plotly_chart(replay_figure(states, frame_ms), width="stretch", config={"displayModeBar": False})
-        st.caption("▶ 재생 또는 아래 시간 슬라이더로 이동 (슬라이더 아래 D1·D2… = 그 날짜 시작). 방 안 글자에 마우스를 올리면 공정별 주문 수와 주문 ID, "
-                   "설비·작업자에 올리면 상태·작업 내용이 보입니다. "
-                   "근무시간 09:00~12:00 · 13:00~18:00 (세척·UV 는 근무시간 밖에서 Waiting).")
+        tip("▶ Play or use the slider (D1, D2 … = start of that day). Hover a room for order counts per process and "
+            "order IDs; hover a machine or worker for its state and task. "
+            "Working hours 09:00–12:00 · 13:00–18:00 (washer / UV wait outside these hours).")
 
-    with st.expander("주문 추적 (주문 1건의 전체 이벤트)"):
-        oid = st.text_input("주문 ID", placeholder="예: R000021").strip()
+    with st.expander("Order trace (all events of one order)"):
+        oid = st.text_input("Order ID", placeholder="e.g. R000021").strip()
         if oid:
             try:
                 st.dataframe(data.order_trace_table(get_result(*params), oid), hide_index=True, width="stretch")
             except ValueError as e:
                 st.warning(str(e))
+        tip("Every event-log row for this order, in time order — use it to check a sudden change in a graph.")
 
 with tab_replay3d:
     replay3d_section(params, p_weeks, s["end_time"], realtime_allowed=True)
 
 # ------------------------------------------------------------------ 설비·작업자 상세 (대별)
 with tab_units:
-    st.subheader("설비 대별 가동률 · 처리량 · 상태 시간")
+    st.subheader("Per-unit utilization, output and state hours")
     ut = s["unit_table"]
-    st.dataframe(ut.style.format({"가동률 (Running+Setup)": "{:.1%}", "부품/주": "{:.1f}",
+    st.dataframe(ut.style.format({"Utilization (Running+Setup)": "{:.1%}", "Parts/week": "{:.1f}",
                                   **{f"{x} (h)": "{:.1f}" for x in MACHINE_STATES}}),
                  hide_index=True, width="stretch")
-    st.caption("가동률 = (Running + Setup) / 가용시간 (무인운전 프린터 = 달력시간, 세척·UV = 근무시간). "
-               "KPI 상세의 종류별 가동률은 세척·UV 의 적재~인출 전체(인출 작업자 대기 포함)를 점유로 보므로 이 값보다 큽니다. "
-               "같은 종류 설비끼리 처리량이 크게 다르면 배정 로직을 확인하세요.")
+    tip("Utilization = (Running + Setup) ÷ available time (calendar time for unattended printers, working hours for "
+        "washer / UV). The resource table in 'KPI details' counts the whole load → unload span for washer / UV "
+        "(incl. waiting for a worker to unload), so it is higher. Very different output between identical units "
+        "points to the assignment logic.")
     if not s["amr_table"].empty:
-        st.subheader("AMR (운반 로봇)")
-        st.dataframe(s["amr_table"].style.format({"운행 시간 (h)": "{:.2f}", "운행 비율 (달력)": "{:.1%}"}),
+        st.subheader("AMRs (transport robots)")
+        st.dataframe(s["amr_table"].style.format({"Driving time (h)": "{:.2f}", "Driving share (calendar)": "{:.1%}"}),
                      hide_index=True, width="stretch")
-        st.caption(f"AMR 평균 호출 대기 {num(k.get('amr_wait_h_mean', float('nan')) * 60, '분', 2)} · "
-                   "운행 = 빈 차 이동 + 적재·주행·하역. 사람은 작업 위치 ↔ 문 앞 선반까지만 들고 갑니다.")
-    st.subheader("작업자 개인별 가동률")
-    st.dataframe(s["workers"].style.format({"가동률": "{:.1%}"}), hide_index=True, width="stretch")
+        tip(f"Mean AMR call wait {num(k.get('amr_wait_h_mean', float('nan')) * 60, ' min', 2)}. "
+            "Driving = empty moves + loading, driving and unloading. People only carry parts between "
+            "their workstation and the door shelf.")
+    st.subheader("Utilization per worker")
+    st.dataframe(s["workers"].style.format({"Utilization": "{:.1%}", "Hours outside main skill": "{:.1f}"}),
+                 hide_index=True, width="stretch")
+    tip("Busy working hours ÷ working hours in the period, per person (src/analysis/kpi.py worker_utilization). "
+        "'Outside main skill' = tasks this person did with one of the other skills ticked in the team list "
+        "(Cross-trained: only when idle; Pooled: whenever the person was the nearest free skilled worker). "
+        "Role utilization in the resource table groups people by main skill.")
+    if not s["help"].empty:
+        st.subheader("Tasks done by workers from another main skill")
+        st.dataframe(s["help"], hide_index=True, width="stretch")
+        tip("How flexible staffing was used: per task type, how many jobs went to people whose main skill is "
+            "different. Once a worker starts a job they finish it (no pre-emption).")
 
 # ------------------------------------------------------------------ 주문 대기시간 분해
 with tab_stage:
     sd = s["stages"]
     if sd.empty:
-        st.info("완료된 주문이 없습니다.")
+        st.info("No completed orders.")
     else:
         c = st.columns(3)
-        c[0].metric("생산 시작 전 대기 (평균)", num(sd["pre_print"].mean(), "h", 2), help="접수 -> 출력 시작")
-        c[1].metric("생산 시작 후 납품까지 (평균)", num(sd["after_start"].mean(), "h", 2), help="출력 시작 -> 포장 완료")
-        c[2].metric("리드타임 (평균)", num(sd["lead"].mean(), "h", 2), help="두 값의 합 = 달력 리드타임")
+        c[0].metric("Wait before production (mean)", num(sd["pre_print"].mean(), " h", 2), help="Received → print start")
+        c[1].metric("Production start → delivery (mean)", num(sd["after_start"].mean(), " h", 2), help="Print start → packed")
+        c[2].metric("Lead time (mean)", num(sd["lead"].mean(), " h", 2), help="Sum of the two = calendar lead time")
         st.plotly_chart(stage_chart(sd), width="stretch", config={"displayModeBar": False})
+        tip("Calendar hours per stage, averaged over completed orders. The longest bar is where orders wait most.")
         summary = sd[[key for key, _ in ORDER_STAGES] + ["pre_print", "after_start", "lead"]].describe(
             percentiles=[0.5, 0.95]).T[["mean", "50%", "95%", "max"]]
-        summary.index = [label for _, label in ORDER_STAGES] + ["생산 시작 전 대기", "생산 시작 후 납품까지", "리드타임"]
-        st.dataframe(summary.rename(columns={"mean": "평균", "50%": "중앙값", "95%": "95%", "max": "최대"})
+        summary.index = STAGE_LABELS + ["Wait before production", "Production start → delivery", "Lead time"]
+        st.dataframe(summary.rename(columns={"mean": "Mean", "50%": "Median", "95%": "95th pct", "max": "Max"})
                      .style.format("{:.2f}"), width="stretch")
-        st.caption("달력시간 [h]. 부품이 여러 개인 주문은 최초 출력 부품 중 가장 늦은 시각 기준, "
-                   "재출력이 있으면 재출력 시간 전체가 '후공정 ~ 포장 완료' 에 들어갑니다.")
-        with st.expander("주문별 표"):
+        tip("Calendar hours. For multi-part orders the latest first-print part is used; reprint time is counted in "
+            "'Post-processing → packed'.")
+        with st.expander("Per-order table"):
             st.dataframe(sd, hide_index=True, width="stretch")
 
 # ------------------------------------------------------------------ 검증
 with tab_check:
     ck = s["checks"]
-    n_bad = int((ck["판정"] == "확인 필요").sum())
+    n_bad = int((ck["Verdict"] == "Check").sum())
     if n_bad:
-        st.error(f"확인 필요 {n_bad}건 — 로직 또는 표본 크기(기간)를 점검하세요.")
+        st.error(f"{n_bad} item(s) to check — review the logic or the sample size (period).")
     else:
-        st.success("설정값과 관측값이 모두 허용 범위 안입니다.")
-    st.subheader("설정값 ↔ 관측값 교차 검증")
+        st.success("All observed values are within the allowed range of the settings.")
+    st.subheader("Settings ↔ observed values cross-check")
 
     def _verdict(row):
-        color = {"OK": "", "참고": "color: #475569", "확인 필요": "background-color: rgba(220,38,38,0.15)"}[row["판정"]]
+        color = {"OK": "", "Info": "color: #475569", "Check": "background-color: rgba(220,38,38,0.15)"}[row["Verdict"]]
         return [color] * len(row)
 
     st.dataframe(ck.style.apply(_verdict, axis=1), hide_index=True, width="stretch")
-    st.caption("비율·건수는 ±3σ, 평균 작업시간은 ±3σ/√n 안이면 OK. 기간이 짧으면 우연히 벗어날 수 있으니 4주로 다시 확인하세요. "
-               "불량률·고장·인력을 바꿔 실행하면 그 값이 결과에 반영되는지 이 표로 바로 확인할 수 있습니다.")
+    tip("Rates and counts pass within ±3σ; mean task times within ±3σ/√n. Short runs can miss by chance — re-check "
+        "with 4 weeks. Change the defect rate, failures or staffing and this table shows whether the change reached the result.")
 
-    st.subheader("위치 연속성 (순간이동)")
+    st.subheader("Location continuity (teleports)")
     c = st.columns(2)
-    c[0].metric("부품 순간이동", f"{len(s['order_jumps'])}건", help="실물 부품이 이동 없이 다른 위치에 나타난 횟수 — 0 이어야 정상")
+    c[0].metric("Part teleports", f"{len(s['order_jumps'])}",
+                help="Times a physical part appeared somewhere else without a move — must be 0")
     wj = s["worker_jumps"]
-    c[1].metric("작업자 순간이동", f"{len(wj)}건",
-                help="작업자가 걷지 않고 다른 위치의 작업을 시작한 횟수 — 이동 모델(distance)에서는 0 이어야 정상")
+    c[1].metric("Worker teleports", f"{len(wj)}",
+                help="Times a worker started a task elsewhere without walking — must be 0 with the distance move model")
     if s["order_jumps"]:
         st.dataframe(s["order_jumps"], width="stretch")
     if not wj.empty:
-        st.caption("MOVE_TIME_MODE='fixed' (기존 방식) 이면 빈손 이동이 없어 여기 건수가 나옵니다. 많이 일어나는 경로:")
-        top = wj.groupby(["worker", "from", "to"]).size().reset_index(name="횟수").sort_values("횟수", ascending=False)
+        st.caption("With MOVE_TIME_MODE='fixed' (old mode) empty-handed walks are not modelled, so counts appear here. "
+                   "Most frequent routes:")
+        top = wj.groupby(["worker", "from", "to"]).size().reset_index(name="count").sort_values("count", ascending=False)
         st.dataframe(top.head(15), hide_index=True, width="stretch")

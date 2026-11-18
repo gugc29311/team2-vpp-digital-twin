@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import config.parameters as P
 from src.analysis.event_schema import PROCESSES
+from src.resources.resources import ROLE_COUNT_KEY as _COUNT_KEY, WORKER_PREFIX, role_of
 from src.scheduler.dispatch import RULES
 from src.utils.random_utils import parse as parse_dist
 
@@ -24,8 +25,16 @@ _VALID_RULES = set(RULES)
 # parameters.py 에 없는 새 설정의 기본값 (기존 동작 유지). parameters.py 에 같은 이름이 있으면 그 값이 우선.
 #   URGENT_BATCH_MAX_WAIT_TIME : None = 긴급·일반 부품을 같은 배치에 섞음 (기존)
 #                                분포   = 긴급 부품은 긴급 전용 배치로 모으고 이 대기 한도(T 조건)를 적용
-DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None}
+#   SPARE_BUILD_PLATFORMS · WIP_LIMIT · WASH_BUFFER_PARTS · UV_BUFFER_PARTS : None = 큐·버퍼 상한 없음 (기존)
+#   WORKER_HOME · WORKER_OVERRIDES : 작업자 시작 위치·사람별 속도 (기본 = 기존 고정 배치, 덮어쓰기 없음)
+DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "WIP_LIMIT": None,
+            "WASH_BUFFER_PARTS": None, "UV_BUFFER_PARTS": None,
+            "WORKER_HOME": {"job_assignment_workers": "Print Room", "post_process_workers": "Post-processing Room",
+                            "quality_inspectors": "Inspection Room", "packers": "Packing Room",
+                            "printer_operators": "Print Room"},
+            "WORKER_OVERRIDES": {}, "WORKFORCE_MODE": "dedicated"}
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
+_STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
 _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
 
 
@@ -87,14 +96,20 @@ class SimConfig:
             _check_dists(k, val)
         if int(v["VPP_PRINTER_COUNT"]) < 0:                # 프린터 0대 허용 (Level 5 극한 조건: 생산량 0)
             raise ValueError(f"VPP_PRINTER_COUNT 는 0 이상이어야 함 (현재 {v['VPP_PRINTER_COUNT']})")
+        pooled = v["WORKFORCE_MODE"] == "pooled"                 # Pooled: 주 역할 0명이어도 그 일을 할 사람만 있으면 됨
         for k in ("WASHING_MACHINE_COUNT", "UV_CURING_MACHINE_COUNT",
                   "JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT",
                   "WASHING_LOAD_CAPACITY", "UV_CURING_LOAD_CAPACITY"):
-            if int(v[k]) < 1:
-                raise ValueError(f"{k} 는 1 이상이어야 함 (현재 {v[k]})")
+            low = 0 if pooled and k in _STAFF_KEYS else 1
+            if int(v[k]) < low:
+                raise ValueError(f"{k} 는 {low} 이상이어야 함 (현재 {v[k]})")
         for k in ("PACKER_COUNT", "PRINTER_OPERATOR_COUNT"):
             if int(v[k]) < 0:
                 raise ValueError(f"{k} 는 0 이상")
+        # 큐·버퍼 상한: None = 제한 없음. 예비 플랫폼은 0 허용, 나머지는 1 이상 (0 이면 아무것도 못 지나감)
+        for k, low in (("SPARE_BUILD_PLATFORMS", 0), ("WIP_LIMIT", 1), ("WASH_BUFFER_PARTS", 1), ("UV_BUFFER_PARTS", 1)):
+            if v[k] is not None and (int(v[k]) != v[k] or v[k] < low):
+                raise ValueError(f"{k} 는 None 또는 {low} 이상의 정수 (현재 {v[k]!r})")
         if v["ORDER_SOURCE"] not in ("csv", "random"):
             raise ValueError("ORDER_SOURCE 는 'csv' 또는 'random'")
         # random 모드는 주문마다 면적·높이·납기 여유·수량을 항상 추출 -> 분포가 반드시 있어야 함
@@ -150,6 +165,7 @@ class SimConfig:
                     raise ValueError(f"{k} 는 양수")
             if v["ROOM_DEPTH_M"] < 0:
                 raise ValueError("ROOM_DEPTH_M 는 0 이상")
+        self._check_workers(v)
         if v["TRANSPORT_MODE"] == "amr":
             if int(v["AMR_COUNT"]) < 1:
                 raise ValueError("AMR_COUNT 는 1 이상 (AMR 모드)")
@@ -159,3 +175,39 @@ class SimConfig:
             for s, e in v["WORK_WINDOWS"]:
                 if not 0 <= s < e <= 24:
                     raise ValueError(f"WORK_WINDOWS 구간 오류: {(s, e)}")
+
+    @staticmethod
+    def _check_workers(v):
+        """작업자 시작 위치·사람별 덮어쓰기·배치 방식 검사 [교수 피드백 7]."""
+        if v["WORKFORCE_MODE"] not in ("dedicated", "cross", "pooled"):
+            raise ValueError("WORKFORCE_MODE 는 'dedicated', 'cross', 'pooled' 중 하나")
+        if v["WORKFORCE_MODE"] == "pooled":
+            # 꼭 필요한 일(작업 배정·후공정·검사)마다 할 줄 아는 사람이 1명 이상
+            people = [f"{WORKER_PREFIX[r]}{i + 1}" for r, k in _COUNT_KEY.items() for i in range(int(v[k]))]
+            for need in ("job_assignment_workers", "post_process_workers", "quality_inspectors"):
+                if not any(role_of(w) == need or need in (v["WORKER_OVERRIDES"].get(w) or {}).get("skills", ())
+                           for w in people):
+                    raise ValueError(f"Pooled: '{need}' 일을 할 수 있는 사람이 없음")
+        rooms = set(v["ROOM_DOOR_X_M"])
+        home = v["WORKER_HOME"]
+        miss = sorted(set(WORKER_PREFIX) - set(home))
+        if miss:
+            raise ValueError(f"WORKER_HOME 에 역할이 빠짐: {miss}")
+        for role, room in home.items():
+            if role not in WORKER_PREFIX:
+                raise ValueError(f"WORKER_HOME: 없는 역할 '{role}' (가능: {sorted(WORKER_PREFIX)})")
+            if room not in rooms:
+                raise ValueError(f"WORKER_HOME['{role}']: '{room}' 는 ROOM_DOOR_X_M 의 방 이름이 아님")
+        # 인원수보다 큰 번호(예: 2명인데 PP3)는 오류 대신 무시 -> 인원을 줄여 비교하는 실험도 그대로 돌아감
+        for wid, o in v["WORKER_OVERRIDES"].items():
+            if role_of(wid) is None:
+                raise ValueError(f"WORKER_OVERRIDES: '{wid}' 는 작업자 ID 형식이 아님 (예: PP2, QI1)")
+            if not isinstance(o, dict) or set(o) - {"home", "speed", "skills"}:
+                raise ValueError(f"WORKER_OVERRIDES['{wid}']: {{'home': 방, 'speed': 배율, 'skills': [역할]}} 형식만 가능")
+            for r in o.get("skills", ()):
+                if r not in WORKER_PREFIX:
+                    raise ValueError(f"WORKER_OVERRIDES['{wid}']['skills']: 없는 역할 '{r}' (가능: {sorted(WORKER_PREFIX)})")
+            if o.get("home") is not None and o["home"] not in rooms:
+                raise ValueError(f"WORKER_OVERRIDES['{wid}']['home']: '{o['home']}' 는 ROOM_DOOR_X_M 의 방 이름이 아님")
+            if "speed" in o and not (isinstance(o["speed"], (int, float)) and o["speed"] > 0):
+                raise ValueError(f"WORKER_OVERRIDES['{wid}']['speed']: 양수여야 함 (현재 {o['speed']})")

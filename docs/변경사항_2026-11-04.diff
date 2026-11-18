@@ -1,0 +1,1291 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0844b2e..d754c57 100755
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,44 @@
+ # Changelog
+ 
++## Unreleased - 2026.11.04 (교수 피드백 7: 작업자 유연화 · 다기능 작업자 · Pooled 배치)
++
++### Added
++- 작업자 수·속도·위치를 고정하지 않음 (`config/parameters.py`, 기본값 = 기존 모델과 이벤트 로그까지 동일)
++  - `WORKER_HOME`: 역할 -> 시작 위치(방). 기존에 `simulation.py` 안에 박혀 있던 `_ROLE_HOME` 을 설정으로 옮김
++  - `WORKER_OVERRIDES`: 사람별 `{"home": 방, "speed": 속도 배율}`. 배율은 걷기(WALK)·운반(HANDOFF·RECEIVE·사람 운반) 모두에 곱함
++    (운반 시간은 누가 맡을지 정해진 뒤 그 사람 속도로 계산). 인원수보다 큰 번호(예: 2명인데 PP3)는 무시
++  - 설정 검사: 없는 방·0 이하 속도·잘못된 ID·모르는 키는 실행 전 오류
++- 대시보드 사이드바 **Workers**: 역할별 인원수, 기본 걷기·운반 속도, 사람별 표(시작 방·속도 배율) -> [Run]
++  - 상단 설정 줄에 작업자 설정 요약, Machines & workers 탭 작업자 표에 시작 방·걷기 속도 열
++- 교차 검증 '작업자 이동시간 = 거리 ÷ 속도' 가 사람별 배율을 반영
++- 테스트 `tests/test_worker_flex.py` (기본값 = 기존 결과, 시작 위치·속도 반영, 순간이동 0건, 잘못된 설정 오류,
++  지원은 자기 대기열이 빌 때만, 지원 중에도 불변식·교차 검증 통과, 인력 부족 시 리드타임 감소)
++
++- **다기능 작업자 (역할 간 지원)**: `WORKER_OVERRIDES[ID]["skills"] = [역할]`
++  - 어떤 역할에 자리가 없어 일이 기다려야 할 때, 그 역할을 지원할 수 있는 다른 역할 사람이 한가하면 대신 맡음
++    (한가함 = 그 사람이 비어 있고 자기 역할 대기열이 비어 있음 -> 자기 일 우선). 비선점: 맡은 일은 끝까지 함
++  - 지원하는 동안 지원자는 자기 역할 자리 1개를 차지 -> 점유(busy)·개인 구간은 자기 역할로 기록
++    (역할 가동률 = 그 역할 사람들의 가동률, '동시 점유 ≤ 용량' 불변식 유지)
++  - 지원 기록 `SimulationResult.help_log` (지원자, 지원한 역할, 시작, 끝)
++  - `simulation.py`: 작업자 확보·반납을 `_acquire` / `_release` 로 묶음 (`_work`, `_inspect` 공통). 지원자가 없으면 기존과 완전히 같음
++  - 대시보드: 사람별 표 **Also helps** 열, Machines & workers 탭에 사람별 지원 횟수·시간, 역할별 'Help between roles' 표
++  - 예) 후공정 2명 + QI1·JA1 이 후공정 지원 (시드 42, 4주): 평균 리드타임 35.5h -> 33.5h, 지원 863건
++
++- **배치 방식 `WORKFORCE_MODE`** (기본 `"dedicated"` = 기존 모델)
++  - `"dedicated"`: 주 역할만 (skills 무시) · `"cross"`: 주 역할 우선 + 한가할 때 지원 (위 다기능 작업자)
++  - `"pooled"`: **역할 소속 없음**. 모든 일이 한 줄(먼저 온 순서)로 기다리고, 그 일을 할 줄 아는 사람(주 기술 + skills) 중
++    비어 있고 가장 가까운 사람이 맡음. 기술 제한은 유지 (검사 기술이 없는 사람은 검사 안 함).
++    주 기술이 0명인 일도 할 줄 아는 사람만 있으면 됨 (설정 검사), 포장 기술 보유자가 있으면 포장 담당으로 처리
++  - 대시보드 사이드바 Workers: 역할별 인원 입력 -> **사람 명단 표** (한 줄 = 한 사람, 줄 추가·삭제 = 인원 변경,
++    주 기술 · 할 수 있는 일 체크 · 속도 배율 · 시작 방) + 배치 방식 선택. 맡을 사람이 없는 일이 있으면 오류 표시·Run 비활성
++  - 결과 표: 사람별 'Other skills' · 'Jobs/Hours outside main skill', 일별 'Tasks done by workers from another main skill'
++  - 비교 (시드 42·7·123 평균, 4주, 모두 전 기술 보유): 7명 Dedicated 33.3h / Cross 32.8h / Pooled 33.1h,
++    5명 34.7h / 34.3h / 34.4h — 현재 가정값에서는 작업자가 병목이 아니라 차이가 작음
++
++### Note
++- 시작 위치는 시뮬레이션 시작 시점 위치. 이후에는 마지막 작업 장소에 머묾 (한가할 때 자기 자리로 돌아가는 동작은 없음)
++- 지원은 한 사람당 여러 역할 가능 (설정 파일). 대시보드 표에서는 1개 역할만 고를 수 있음
++
+ ## Unreleased - 2026.11.03 (교수 피드백 반영)
+ 
+ ### Added
+diff --git a/config/parameters.py b/config/parameters.py
+index 1da7f0e..cdd9e08 100755
+--- a/config/parameters.py
++++ b/config/parameters.py
+@@ -130,6 +130,31 @@ QUALITY_INSPECTOR_COUNT = 1
+ PACKER_COUNT = 0
+ PRINTER_OPERATOR_COUNT = 0
+ 
++# 작업자 유연화 [교수 피드백 7: 사람 수·속도·위치를 고정하지 말 것]
++#   인원수 = 위 *_COUNT, 걷기·운반 기본 속도 = 아래 WALK_SPEED_M_S · CARRY_SPEED_M_S
++#   WORKER_HOME      : 역할 -> 시작 위치(방). 일이 없을 때 이 방에서 출발 (방 이름 = ROOM_DOOR_X_M 의 키)
++#   WORKER_OVERRIDES : 사람별 덮어쓰기 {작업자 ID: {"home": 방, "speed": 속도 배율, "skills": [지원 역할]}}
++#                      speed  = 기본 속도에 곱하는 값 (1.0 = 기본, 0.8 = 20% 느림 · 신입, 1.2 = 20% 빠름)
++#                      skills = 다기능 작업자: 자기 역할 외에 '지원'할 수 있는 역할. 그 역할에 일이 밀려 있고
++#                               자기 역할 대기열이 비어 있을 때만 가서 맡음 (자기 일 우선, 맡은 일은 끝까지)
++#                      예) {"PP2": {"speed": 0.8}, "PP3": {"home": "Wash Room"},
++#                           "QI1": {"skills": ["post_process_workers"]}}
++#   기본값 = 기존 모델과 같음 (결과·이벤트 로그 동일). 대시보드 사이드바 Workers 에서 바꿀 수 있음
++WORKER_HOME = {
++    "job_assignment_workers": "Print Room",
++    "post_process_workers": "Post-processing Room",
++    "quality_inspectors": "Inspection Room",
++    "packers": "Packing Room",
++    "printer_operators": "Print Room",
++}
++WORKER_OVERRIDES = {}
++# 작업자 배치 방식
++#   "dedicated" : 주 역할만 함 (skills 무시) — 기존 모델
++#   "cross"     : 주 역할 우선, 자기 역할 대기열이 비어 한가할 때 skills 역할 지원
++#   "pooled"    : 역할 소속 없음. 일이 생기면 그 일을 할 줄 아는 사람(주 역할 + skills) 중
++#                 비어 있고 가장 가까운 사람이 맡음 (모든 일이 한 줄로 먼저 온 순서). 주 역할 0명도 가능
++WORKFORCE_MODE = "dedicated"
++
+ # =========================================================
+ # Working calendar  [공통1]
+ # =========================================================
+diff --git a/dashboard/app.py b/dashboard/app.py
+index 29e8260..15a8d87 100755
+--- a/dashboard/app.py
++++ b/dashboard/app.py
+@@ -22,6 +22,7 @@ if ROOT not in sys.path:
+ import datetime as dt
+ import math
+ 
++import pandas as pd
+ import plotly.graph_objects as go
+ import streamlit as st
+ import streamlit.components.v1 as components
+@@ -34,6 +35,7 @@ from src.analysis.kpi import ORDER_STAGES
+ from src.analysis.kpi import MACHINE_STATES
+ from src.logger.state import START_HOUR
+ from src.model.config import SimConfig
++from src.resources.resources import worker_ids
+ from src.scheduler.dispatch import RULES
+ 
+ ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
+@@ -44,14 +46,14 @@ STAGE_LABELS = [STAGE_EN[key] for key, _ in ORDER_STAGES]
+ 
+ 
+ @st.cache_resource(show_spinner="Running simulation...", max_entries=8)
+-def get_result(scenario, weeks, seed, rule, limits=None):
++def get_result(scenario, weeks, seed, rule, limits=None, workers=None):
+     """같은 설정이면 다시 돌리지 않고 캐시된 SimulationResult 를 쓴다 (Replay·주문 추적용 이벤트 로그 포함)."""
+-    return data.run(scenario, weeks, seed, rule, limits)
++    return data.run(scenario, weeks, seed, rule, limits, workers)
+ 
+ 
+ @st.cache_data(show_spinner="Computing KPIs...")
+-def load(scenario, weeks, seed, rule, limits=None):
+-    return data.summarize(get_result(scenario, weeks, seed, rule, limits))
++def load(scenario, weeks, seed, rule, limits=None, workers=None):
++    return data.summarize(get_result(scenario, weeks, seed, rule, limits, workers))
+ 
+ 
+ @st.cache_data(show_spinner="Building replay frames...", max_entries=32)
+@@ -208,6 +210,114 @@ def replay3d_section(params, p_weeks, end_time, realtime_allowed):
+         "Order boxes: navy = in work, orange = waiting.")
+ 
+ 
++MODE_LABELS = {"dedicated": "Dedicated — everyone does only their main skill",
++               "cross": "Cross-trained — main skill first, help other skills when idle",
++               "pooled": "Pooled — no fixed roles: the next task goes to the nearest free worker who has the skill"}
++DEFAULT_ROOM = "(main skill room)"
++
++
++def default_roster():
++    """parameters.py 기본값 -> 사이드바 사람 명단 (한 줄 = 한 사람)."""
++    d_counts, _, _, d_homes, d_ov, _ = DEFAULT_WORKERS
++    over = {w: (h, sp, sk) for w, h, sp, sk in d_ov}
++    rows = []
++    for (role, _, label), n in zip(data.WORKER_ROLES, d_counts):
++        for w in worker_ids(role, n):
++            h, sp, sk = over.get(w, (None, 1.0, ()))
++            row = {"Main skill": label}
++            row.update({col: (r == role or r in sk) for r, col in data.SKILL_COLUMNS})
++            row.update({"Speed ×": float(sp), "Start room": h or DEFAULT_ROOM})
++            rows.append(row)
++    return rows
++
++
++def worker_inputs():
++    """
++    사이드바 Workers [교수 피드백 7: 사람 수·속도·위치를 고정하지 않음 + 적재적소 배치].
++      - 배치 방식: Dedicated / Cross-trained / Pooled
++      - 사람 명단 표: 한 줄 = 한 사람 (줄 추가·삭제 = 인원 변경), 주 기술 · 할 수 있는 일 · 속도 배율 · 시작 방
++    반환 = data.workers_key 형식 튜플 (캐시 키). 입력이 잘못되면 None (Run 비활성).
++    """
++    d_counts, d_walk, d_carry, d_homes, d_ov, d_mode = DEFAULT_WORKERS
++    modes = list(MODE_LABELS)
++    mode = st.radio("How work is assigned", modes, index=modes.index(d_mode), key="wk_mode",
++                    format_func=lambda m: MODE_LABELS[m].split(" — ")[0],
++                    help="\n\n".join(MODE_LABELS.values()))
++    st.caption(MODE_LABELS[mode])
++    walk = st.number_input("Walking speed (m/s)", min_value=0.3, max_value=2.0, value=float(d_walk), step=0.1,
++                           format="%.2f", key="wk_walk", help="Empty-handed walking speed of a standard worker")
++    carry = st.number_input("Carrying speed (m/s)", min_value=0.3, max_value=2.0, value=float(d_carry), step=0.1,
++                            format="%.2f", key="wk_carry", help="Walking speed while carrying parts")
++    st.caption("Team list — one row per person. Add / delete rows to change the headcount. Tick every task a person "
++               "can do (the main skill is always included). Speed × 1.0 = standard, 0.8 = 20 % slower.")
++    labels = [label for _, _, label in data.WORKER_ROLES]
++    cols = {"Main skill": st.column_config.SelectboxColumn(options=labels, required=True, default=labels[1],
++                                                           help="Gives the worker ID (JA / PP / QI / PK) and, "
++                                                                "in Dedicated / Cross-trained mode, the own role")}
++    cols.update({col: st.column_config.CheckboxColumn(default=False) for _, col in data.SKILL_COLUMNS})
++    cols["Speed ×"] = st.column_config.NumberColumn(min_value=0.3, max_value=2.0, step=0.05, format="%.2f", default=1.0)
++    cols["Start room"] = st.column_config.SelectboxColumn(options=[DEFAULT_ROOM] + list(data.WORKER_ROOMS),
++                                                          default=DEFAULT_ROOM)
++    roster = st.data_editor(pd.DataFrame(default_roster()), key="wk_roster", num_rows="dynamic", hide_index=True,
++                            width="stretch", column_config=cols)
++
++    role_by_label = {label: role for role, _, label in data.WORKER_ROLES}
++    home_of = {role: h for (role, _, _), h in zip(data.WORKER_ROLES, d_homes)}
++    people = {role: [] for role, _, _ in data.WORKER_ROLES}            # 주 기술별 사람 (명단 순서)
++    for r in roster.to_dict("records"):
++        main = role_by_label.get(r.get("Main skill"))
++        if main is None:
++            continue                                                    # 비어 있는 새 줄
++        skills = tuple(role for role, col in data.SKILL_COLUMNS if r.get(col) is True and role != main)
++        sp = r.get("Speed ×")
++        sp = 1.0 if sp is None or (isinstance(sp, float) and math.isnan(sp)) else float(sp)
++        room = r.get("Start room")
++        room = room if room in data.WORKER_ROOMS and room != home_of[main] else None
++        people[main].append((room, sp, skills))
++    counts, ov = [], []
++    for role, _, _ in data.WORKER_ROLES:
++        counts.append(len(people[role]))
++        for w, (room, sp, skills) in zip(worker_ids(role, len(people[role])), people[role]):
++            if mode == "dedicated":
++                skills = ()                                             # Dedicated: 다른 기술은 쓰지 않음
++            if room or sp != 1.0 or skills:
++                ov.append((w, room, sp, skills))
++    workers = (tuple(counts), float(walk), float(carry), tuple(d_homes), tuple(sorted(ov)), mode)
++
++    # 입력 검사: 꼭 필요한 일(작업 배정·후공정·검사)마다 맡을 사람이 있어야 함
++    can = {role: n > 0 for (role, _, _), n in zip(data.WORKER_ROLES, counts)}
++    if mode == "pooled":
++        for _, _, _, skills in ov:
++            for s_ in skills:
++                can[s_] = True
++    missing = [label for role, _, label in data.WORKER_ROLES[:3] if not can[role]]
++    total = sum(counts)
++    ids = ", ".join(f"{p}×{n}" for p, n in zip(("JA", "PP", "QI", "PK"), counts) if n)
++    st.caption(f"Team: **{total} people** ({ids or 'none'})"
++               + (" · packing is done by inspectors (no one can pack)" if not (can["packers"]) else ""))
++    if missing:
++        need = ("someone who can do" if mode == "pooled" else "at least one person whose main skill is")
++        st.error(f"Add {need}: {', '.join(missing)}.")
++        return None
++    extra = any(r.get(col) is True and role_by_label.get(r.get("Main skill")) not in (None, role)
++                for r in roster.to_dict("records") for role, col in data.SKILL_COLUMNS)
++    if mode == "dedicated" and extra:
++        st.caption("Extra skills are ignored in Dedicated mode — choose Cross-trained or Pooled to use them.")
++    return workers
++
++
++def workers_text(w):
++    """캡션용 작업자 설정 요약 (예: 'Pooled · 7 people (JA 3 · PP 3 · QI 1) · walk 1 / carry 0.8 m/s · PP2 ×0.8')."""
++    counts, walk, carry, _, ov, mode = w
++    short = ("JA", "PP", "QI", "PK")
++    role_short = {role: p for (role, _, _), p in zip(data.WORKER_ROLES, short)}
++    text = (f"{MODE_LABELS[mode].split(' — ')[0]} · {sum(counts)} people ("
++            + " · ".join(f"{p} {n}" for p, n in zip(short, counts) if n) + f") · walk {walk:g} / carry {carry:g} m/s")
++    custom = [wid + (f" ×{sp:g}" if sp != 1.0 else "") + (f" @{h}" if h else "")
++              + "".join(f" +{role_short.get(r, r)}" for r in sk) for wid, h, sp, sk in ov]
++    return text + (" · " + ", ".join(custom) if custom else "")
++
++
+ # ------------------------------------------------------------------ 화면
+ st.set_page_config(page_title="VPP Digital Twin Dashboard", layout="wide")
+ st.warning(f"⚠️ {ASSUMPTION_NOTE}")
+@@ -215,6 +325,7 @@ st.title("VPP Digital Twin Dashboard")
+ 
+ default_rule = SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE
+ DEFAULT_LIMITS = data.default_limits()
++DEFAULT_WORKERS = data.default_workers()
+ # (설정 키, 화면 이름, 최소값, 처음 켰을 때 값, 설명) — 처음 값 = 민감도 분석의 권장값 (src/experiments/queue_limits.py)
+ LIMIT_INPUTS = (
+     ("SPARE_BUILD_PLATFORMS", "Spare build platforms", 0, 1,
+@@ -249,24 +360,31 @@ with st.sidebar:
+                                 key=f"lim_v_{key}", label_visibility="collapsed", disabled=not on)
+             limits.append(int(v) if on else None)
+         limits = tuple(limits)
+-    if st.button("Run", type="primary", width="stretch"):
+-        st.session_state["params"] = (scenario, int(weeks), int(seed), rule, limits)
++    with st.expander("Workers (team · skills · speed · start room)", expanded=False):
++        workers = worker_inputs()
++    if st.button("Run", type="primary", width="stretch", disabled=workers is None,
++                 help="Fix the Workers settings first" if workers is None else None):
++        st.session_state["params"] = (scenario, int(weeks), int(seed), rule, limits, workers)
+ 
+ params = st.session_state.get("params")
+ if params is not None and len(params) == 4:                  # 예전 세션 (상한 도입 전)
+     params = (*params, DEFAULT_LIMITS)
++if params is not None and len(params) == 5:                  # 예전 세션 (작업자 설정 도입 전)
++    params = (*params, DEFAULT_WORKERS)
++if params is not None and len(params[5]) != len(DEFAULT_WORKERS):  # 예전 세션 (배치 방식 도입 전)
++    params = (*params[:5], DEFAULT_WORKERS)
+ if params is None:
+     st.info("Choose settings in the left sidebar and press [Run].")
+     st.stop()
+ 
+ s = load(*params)
+ k = s["kpis"]
+-p_scenario, p_weeks, p_seed, p_rule, p_limits = params
++p_scenario, p_weeks, p_seed, p_rule, p_limits, p_workers = params
+ lim_text = ", ".join(f"{lbl} {v}" for (key, lbl, *_), v in zip(LIMIT_INPUTS, p_limits) if v is not None) or "none"
+ st.caption(f"Scenario **{p_scenario}** · period **{p_weeks} wk** · seed **{p_seed}** · dispatch rule **{p_rule}** · "
+            f"arrival rate λ {s['arrival_rate']:.1f} orders/wk · {s['n_orders']} orders · {s['n_batches']} batches · "
+-           f"end {fmt_time(s['end_time'])} · queue limits: {lim_text}")
+-if params != (scenario, int(weeks), int(seed), rule, limits):
++           f"end {fmt_time(s['end_time'])} · queue limits: {lim_text} · workers: {workers_text(p_workers)}")
++if params != (scenario, int(weeks), int(seed), rule, limits, workers):
+     st.caption("Sidebar settings changed — press [Run] to apply them.")
+ 
+ # ------------------------------------------------------------------ 고객용 (요약)
+@@ -474,8 +592,17 @@ with tab_units:
+             "Driving = empty moves + loading, driving and unloading. People only carry parts between "
+             "their workstation and the door shelf.")
+     st.subheader("Utilization per worker")
+-    st.dataframe(s["workers"].style.format({"Utilization": "{:.1%}"}), hide_index=True, width="stretch")
+-    tip("Busy working hours ÷ working hours in the period, per person (src/analysis/kpi.py worker_utilization).")
++    st.dataframe(s["workers"].style.format({"Utilization": "{:.1%}", "Hours outside main skill": "{:.1f}"}),
++                 hide_index=True, width="stretch")
++    tip("Busy working hours ÷ working hours in the period, per person (src/analysis/kpi.py worker_utilization). "
++        "'Outside main skill' = tasks this person did with one of the other skills ticked in the team list "
++        "(Cross-trained: only when idle; Pooled: whenever the person was the nearest free skilled worker). "
++        "Role utilization in the resource table groups people by main skill.")
++    if not s["help"].empty:
++        st.subheader("Tasks done by workers from another main skill")
++        st.dataframe(s["help"], hide_index=True, width="stretch")
++        tip("How flexible staffing was used: per task type, how many jobs went to people whose main skill is "
++            "different. Once a worker starts a job they finish it (no pre-emption).")
+ 
+ # ------------------------------------------------------------------ 주문 대기시간 분해
+ with tab_stage:
+diff --git a/dashboard/data.py b/dashboard/data.py
+index 1ef2723..5a6c0fe 100755
+--- a/dashboard/data.py
++++ b/dashboard/data.py
+@@ -14,11 +14,13 @@ from bisect import bisect_right
+ import pandas as pd
+ 
+ from src.analysis.kpi import (MACHINE_STATES, ORDER_STAGES, bottleneck, daily_table, kpis, machine_state_hours,
++                              measure_start,
+                               order_stage_table, unit_table, utilization, worker_utilization, zone)
+ from src.experiments.scenarios import PRESETS, apply_preset
+ from src.logger.state import format_time, order_trace, state_at
+ from src.model.config import SimConfig
+ from src.model.simulation import VPPSimulation
++from src.resources.resources import worker_skills, worker_speed
+ from src.validation.crosscheck import cross_checks
+ from dashboard.i18n import KIND_EN, ZONE_EN, en_checks, en_time, fmt_time
+ from src.validation.locations import DOOR, amr_tasks, move_endpoints, order_jumps, worker_jumps, worker_tasks
+@@ -50,13 +52,72 @@ def default_limits():
+     return tuple(cfg.values[k] for k in LIMIT_KEYS)
+ 
+ 
+-def build_config(scenario, weeks, seed, rule, limits=None):
+-    """시나리오(또는 프리셋) · 기간(주) · 시드 · 프린터 순서 규칙 (· 큐 상한) -> SimConfig. N주 실행은 워밍업 0."""
++# ---- 작업자 설정 (사이드바 Workers) [교수 피드백 7: 사람 수·속도·위치를 고정하지 않음]
++# (역할, 인원수 설정 이름, 화면 이름). 프린터 운영자(PRINTER_OPERATOR_COUNT)는 모델에서 쓰지 않아 제외
++WORKER_ROLES = (("job_assignment_workers", "JOB_ASSIGNMENT_WORKER_COUNT", "Job assignment"),
++                ("post_process_workers", "POST_PROCESS_WORKER_COUNT", "Post-processing"),
++                ("quality_inspectors", "QUALITY_INSPECTOR_COUNT", "Inspection"),
++                ("packers", "PACKER_COUNT", "Packing"))
++# 사람 명단 표의 '할 수 있는 일' 체크 열 (역할, 열 이름)
++SKILL_COLUMNS = (("job_assignment_workers", "Job assign"), ("post_process_workers", "Post-process"),
++                 ("quality_inspectors", "Inspect"), ("packers", "Pack"))
++WORKFORCE_MODES = ("dedicated", "cross", "pooled")
++WORKER_ROOMS = ("Print Room", "Post-processing Room", "Wash Room", "UV Room", "Inspection Room", "Packing Room")
++
++
++def workers_key(cfg):
++    """
++    설정 -> 대시보드 캐시용 작업자 설정 튜플
++    (주 역할별 인원, 걷기 속도, 운반 속도, 역할별 시작 방, 사람별 덮어쓰기, 배치 방식).
++    사람별 덮어쓰기 = ((ID, 시작 방 또는 None, 속도 배율, 추가 기술(역할) 튜플), ...)
++    """
++    counts = tuple(int(cfg.values[k]) for _, k, _ in WORKER_ROLES)
++    homes = tuple(cfg.WORKER_HOME[r] for r, _, _ in WORKER_ROLES)
++    ov = tuple(sorted((w, (o or {}).get("home"), float((o or {}).get("speed", 1.0)),
++                       tuple((o or {}).get("skills", ())))
++                      for w, o in cfg.WORKER_OVERRIDES.items()))
++    return counts, float(cfg.WALK_SPEED_M_S), float(cfg.CARRY_SPEED_M_S), homes, ov, cfg.WORKFORCE_MODE
++
++
++def default_workers():
++    return workers_key(SimConfig.from_parameters())
++
++
++def worker_overrides(workers):
++    """workers_key 튜플 -> SimConfig.replace 에 넣을 값."""
++    counts, walk, carry, homes, ov, mode = workers
++    base = SimConfig.from_parameters()
++    out = {k: int(n) for (_, k, _), n in zip(WORKER_ROLES, counts)}
++    out.update(WALK_SPEED_M_S=float(walk), CARRY_SPEED_M_S=float(carry),
++               WORKER_HOME={**base.WORKER_HOME, **{r: h for (r, _, _), h in zip(WORKER_ROLES, homes)}})
++    over = {}
++    for w, home, speed, skills in ov:
++        o = {}
++        if home:
++            o["home"] = home
++        if float(speed) != 1.0:
++            o["speed"] = float(speed)
++        if skills:
++            o["skills"] = list(skills)
++        if o:
++            over[w] = o
++    out["WORKER_OVERRIDES"] = over
++    out["WORKFORCE_MODE"] = mode
++    return out
++
++
++def build_config(scenario, weeks, seed, rule, limits=None, workers=None):
++    """
++    시나리오(또는 프리셋) · 기간(주) · 시드 · 프린터 순서 규칙 (· 큐 상한 · 작업자 설정) -> SimConfig.
++    N주 실행은 워밍업 0. workers = workers_key 형식 튜플 (None = parameters.py 값 그대로).
++    """
+     base = SimConfig.from_parameters()
+     overrides = {"ORDER_SOURCE": "random", "RANDOM_SEED": int(seed), "DEFAULT_SCHEDULING_RULE": rule,
+                  "WARMUP_TIME": 0, "SIMULATION_TIME": int(weeks) * 168}
+     if limits is not None:
+         overrides.update(dict(zip(LIMIT_KEYS, limits)))
++    if workers is not None:
++        overrides.update(worker_overrides(workers))
+     if scenario in PRESETS:
+         base = apply_preset(base, scenario)
+     else:
+@@ -64,8 +125,9 @@ def build_config(scenario, weeks, seed, rule, limits=None):
+     return base.replace(**overrides)
+ 
+ 
+-def run(scenario, weeks, seed, rule, limits=None):
+-    return VPPSimulation(build_config(scenario, weeks, seed, rule, limits), verbose=False, keep_events=True).run()
++def run(scenario, weeks, seed, rule, limits=None, workers=None):
++    return VPPSimulation(build_config(scenario, weeks, seed, rule, limits, workers),
++                         verbose=False, keep_events=True).run()
+ 
+ 
+ def resource_table(res, k):
+@@ -89,10 +151,43 @@ def resource_table(res, k):
+ 
+ def worker_table(res):
+     role_of = {w: role for role, ids in res.workers.items() for w in ids}
+-    return pd.DataFrame([{"Worker": w, "Role": RESOURCE_LABELS.get(role_of.get(w), role_of.get(w)), "Utilization": v}
++    cfg = res.cfg
++    t0 = measure_start(res)
++    jobs, hours = {}, {}
++    for w, _, s, e in getattr(res, "help_log", []):                # 다른 역할 지원 (측정 구간만)
++        if e > t0:
++            jobs[w] = jobs.get(w, 0) + 1
++            hours[w] = hours.get(w, 0.0) + res.calendar.work_hours(max(s, t0), e)
++    return pd.DataFrame([{"Worker": w, "Role": RESOURCE_LABELS.get(role_of.get(w), role_of.get(w)),
++                          "Other skills": (", ".join(RESOURCE_LABELS.get(r, r) for r in worker_skills(cfg, w)) or "-")
++                          if cfg.WORKFORCE_MODE != "dedicated" else "-",
++                          "Start room": res.worker_home.get(w, ""),
++                          "Walk speed (m/s)": round(cfg.WALK_SPEED_M_S * worker_speed(cfg, w), 2),
++                          "Jobs outside main skill": jobs.get(w, 0),
++                          "Hours outside main skill": round(hours.get(w, 0.0), 1),
++                          "Utilization": v}
+                          for w, v in worker_utilization(res).items()])
+ 
+ 
++def help_table(res):
++    """
++    일(역할)별로 '주 기술이 다른 사람'이 맡은 횟수 · 근무시간 [h] (측정 구간).
++    Cross-trained = 지원, Pooled = 역할 소속 없이 배정된 결과. Dedicated 면 빈 표.
++    """
++    t0 = measure_start(res)
++    rows = {}
++    for w, role, s, e in getattr(res, "help_log", []):
++        if e <= t0:
++            continue
++        r = rows.setdefault(role, {"Task (skill)": RESOURCE_LABELS.get(role, role), "Jobs": 0, "Hours": 0.0,
++                                   "Done by": set()})
++        r["Jobs"] += 1
++        r["Hours"] += res.calendar.work_hours(max(s, t0), e)
++        r["Done by"].add(w)
++    return pd.DataFrame([{**r, "Hours": round(r["Hours"], 1), "Done by": ", ".join(sorted(r["Done by"]))}
++                         for r in rows.values()], columns=["Task (skill)", "Jobs", "Hours", "Done by"])
++
++
+ def state_hours_table(res):
+     """설비 x 상태 6종 누적 시간 [h] (행 = 설비)."""
+     df = pd.DataFrame.from_dict(machine_state_hours(res), orient="index")[list(MACHINE_STATES)]
+@@ -130,9 +225,6 @@ ROOM_LABELS = {"Print Room": "Print room (job assignment · printing)", "Post-pr
+                "UV Room": "UV room", "Wash Room": "Wash room"}
+ # 설비 종류(이름 접두어) -> 공정 / 대기열 키
+ _UNIT_PROCESS = (("WASH", "Washing", "washing"), ("UV", "UV Curing", "uv"), ("P", "VPP Build", "printer"))
+-# 작업자 역할 -> 대기 중일 때 머무는 공정
+-_ROLE_HOME = {"job_assignment_workers": "Job Assignment", "post_process_workers": "Support Removal",
+-              "quality_inspectors": "Inspection", "packers": "Packaging", "printer_operators": "VPP Build"}
+ 
+ 
+ # 실물이 없는 단계 (전산 처리): 주문 접수·작업 배정, 배치 구성(출력 파일 묶기), 출력 대기(준비 포함).
+@@ -239,7 +331,7 @@ def replay_states(res, times):
+             r["ids"].append(oid)
+         workers = {}
+         for w, task in st["workers"].items():
+-            home = loc.get(_ROLE_HOME.get(role_of[w], ""), "Corridor")
++            home = res.worker_home.get(w) or _home_room(res, role_of[w])    # 시작 위치 (사람별 설정 반영)
+             workers[w] = {"room": task_room.get(task, home) if task else home, "task": task}
+         out.append({
+             "t": t, "label": en_time(st["label"]), "wip": st["wip"], "completed": st["completed"],
+@@ -253,7 +345,7 @@ def replay_states(res, times):
+ 
+ 
+ def _home_room(res, role):
+-    room = res.cfg.LOCATIONS.get(_ROLE_HOME.get(role, ""), "Corridor")
++    room = res.cfg.WORKER_HOME.get(role, "Corridor")              # 역할 기본 시작 위치 (config WORKER_HOME)
+     return room if room in ROOM_LAYOUT else "Corridor"
+ 
+ 
+@@ -389,6 +481,7 @@ def summarize(res):
+         "kpis": k,
+         "resources": resource_table(res, k),
+         "workers": worker_table(res),
++        "help": help_table(res),
+         "bottleneck": bottleneck(res),
+         "daily": pd.DataFrame(daily_table(res)),
+         "state_hours": state_hours_table(res),
+diff --git a/dashboard/i18n.py b/dashboard/i18n.py
+index 8aa4794..b98b935 100755
+--- a/dashboard/i18n.py
++++ b/dashboard/i18n.py
+@@ -92,6 +92,7 @@ _PHRASES = [
+     ("모든 AREA 배치", "all AREA batches"), ("재출력 0, 폐기 = 불량", "no reprints, scrapped = defects"),
+     ("TRANSPORT 이벤트 0", "no TRANSPORT events"), ("설정 0 -> 발생 0", "set 0 → observed 0"),
+     ("표본 없음", "no sample"), ("모두 이어짐", "all linked"), ("이동 없음", "no transport"),
++    ("사람별 배율", "per-worker factor"),
+     ("10% 이내 OK", "OK within 10%"), ("차이", "diff"), ("걷기", "walk"), ("짐", "carrying"),
+     ("불일치", "mismatch"), ("재출력", "reprints"), ("대기", "waiting"), ("불량", "defects"), ("폐기", "scrapped"),
+     ("미완", "unfinished"), ("짝 없음", "unpaired"), ("최소", "min"), ("최대", "max"), ("확정", "triggered"), ("초과", "over"),
+diff --git a/src/model/config.py b/src/model/config.py
+index 53f83e3..31b5f96 100755
+--- a/src/model/config.py
++++ b/src/model/config.py
+@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
+ 
+ import config.parameters as P
+ from src.analysis.event_schema import PROCESSES
++from src.resources.resources import ROLE_COUNT_KEY as _COUNT_KEY, WORKER_PREFIX, role_of
+ from src.scheduler.dispatch import RULES
+ from src.utils.random_utils import parse as parse_dist
+ 
+@@ -25,9 +26,15 @@ _VALID_RULES = set(RULES)
+ #   URGENT_BATCH_MAX_WAIT_TIME : None = 긴급·일반 부품을 같은 배치에 섞음 (기존)
+ #                                분포   = 긴급 부품은 긴급 전용 배치로 모으고 이 대기 한도(T 조건)를 적용
+ #   SPARE_BUILD_PLATFORMS · WIP_LIMIT · WASH_BUFFER_PARTS · UV_BUFFER_PARTS : None = 큐·버퍼 상한 없음 (기존)
++#   WORKER_HOME · WORKER_OVERRIDES : 작업자 시작 위치·사람별 속도 (기본 = 기존 고정 배치, 덮어쓰기 없음)
+ DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "WIP_LIMIT": None,
+-            "WASH_BUFFER_PARTS": None, "UV_BUFFER_PARTS": None}
++            "WASH_BUFFER_PARTS": None, "UV_BUFFER_PARTS": None,
++            "WORKER_HOME": {"job_assignment_workers": "Print Room", "post_process_workers": "Post-processing Room",
++                            "quality_inspectors": "Inspection Room", "packers": "Packing Room",
++                            "printer_operators": "Print Room"},
++            "WORKER_OVERRIDES": {}, "WORKFORCE_MODE": "dedicated"}
+ _DIST_KINDS = {"const", "tri", "uniform", "exp"}
++_STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
+ _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
+ 
+ 
+@@ -89,11 +96,13 @@ class SimConfig:
+             _check_dists(k, val)
+         if int(v["VPP_PRINTER_COUNT"]) < 0:                # 프린터 0대 허용 (Level 5 극한 조건: 생산량 0)
+             raise ValueError(f"VPP_PRINTER_COUNT 는 0 이상이어야 함 (현재 {v['VPP_PRINTER_COUNT']})")
++        pooled = v["WORKFORCE_MODE"] == "pooled"                 # Pooled: 주 역할 0명이어도 그 일을 할 사람만 있으면 됨
+         for k in ("WASHING_MACHINE_COUNT", "UV_CURING_MACHINE_COUNT",
+                   "JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT",
+                   "WASHING_LOAD_CAPACITY", "UV_CURING_LOAD_CAPACITY"):
+-            if int(v[k]) < 1:
+-                raise ValueError(f"{k} 는 1 이상이어야 함 (현재 {v[k]})")
++            low = 0 if pooled and k in _STAFF_KEYS else 1
++            if int(v[k]) < low:
++                raise ValueError(f"{k} 는 {low} 이상이어야 함 (현재 {v[k]})")
+         for k in ("PACKER_COUNT", "PRINTER_OPERATOR_COUNT"):
+             if int(v[k]) < 0:
+                 raise ValueError(f"{k} 는 0 이상")
+@@ -156,6 +165,7 @@ class SimConfig:
+                     raise ValueError(f"{k} 는 양수")
+             if v["ROOM_DEPTH_M"] < 0:
+                 raise ValueError("ROOM_DEPTH_M 는 0 이상")
++        self._check_workers(v)
+         if v["TRANSPORT_MODE"] == "amr":
+             if int(v["AMR_COUNT"]) < 1:
+                 raise ValueError("AMR_COUNT 는 1 이상 (AMR 모드)")
+@@ -165,3 +175,39 @@ class SimConfig:
+             for s, e in v["WORK_WINDOWS"]:
+                 if not 0 <= s < e <= 24:
+                     raise ValueError(f"WORK_WINDOWS 구간 오류: {(s, e)}")
++
++    @staticmethod
++    def _check_workers(v):
++        """작업자 시작 위치·사람별 덮어쓰기·배치 방식 검사 [교수 피드백 7]."""
++        if v["WORKFORCE_MODE"] not in ("dedicated", "cross", "pooled"):
++            raise ValueError("WORKFORCE_MODE 는 'dedicated', 'cross', 'pooled' 중 하나")
++        if v["WORKFORCE_MODE"] == "pooled":
++            # 꼭 필요한 일(작업 배정·후공정·검사)마다 할 줄 아는 사람이 1명 이상
++            people = [f"{WORKER_PREFIX[r]}{i + 1}" for r, k in _COUNT_KEY.items() for i in range(int(v[k]))]
++            for need in ("job_assignment_workers", "post_process_workers", "quality_inspectors"):
++                if not any(role_of(w) == need or need in (v["WORKER_OVERRIDES"].get(w) or {}).get("skills", ())
++                           for w in people):
++                    raise ValueError(f"Pooled: '{need}' 일을 할 수 있는 사람이 없음")
++        rooms = set(v["ROOM_DOOR_X_M"])
++        home = v["WORKER_HOME"]
++        miss = sorted(set(WORKER_PREFIX) - set(home))
++        if miss:
++            raise ValueError(f"WORKER_HOME 에 역할이 빠짐: {miss}")
++        for role, room in home.items():
++            if role not in WORKER_PREFIX:
++                raise ValueError(f"WORKER_HOME: 없는 역할 '{role}' (가능: {sorted(WORKER_PREFIX)})")
++            if room not in rooms:
++                raise ValueError(f"WORKER_HOME['{role}']: '{room}' 는 ROOM_DOOR_X_M 의 방 이름이 아님")
++        # 인원수보다 큰 번호(예: 2명인데 PP3)는 오류 대신 무시 -> 인원을 줄여 비교하는 실험도 그대로 돌아감
++        for wid, o in v["WORKER_OVERRIDES"].items():
++            if role_of(wid) is None:
++                raise ValueError(f"WORKER_OVERRIDES: '{wid}' 는 작업자 ID 형식이 아님 (예: PP2, QI1)")
++            if not isinstance(o, dict) or set(o) - {"home", "speed", "skills"}:
++                raise ValueError(f"WORKER_OVERRIDES['{wid}']: {{'home': 방, 'speed': 배율, 'skills': [역할]}} 형식만 가능")
++            for r in o.get("skills", ()):
++                if r not in WORKER_PREFIX:
++                    raise ValueError(f"WORKER_OVERRIDES['{wid}']['skills']: 없는 역할 '{r}' (가능: {sorted(WORKER_PREFIX)})")
++            if o.get("home") is not None and o["home"] not in rooms:
++                raise ValueError(f"WORKER_OVERRIDES['{wid}']['home']: '{o['home']}' 는 ROOM_DOOR_X_M 의 방 이름이 아님")
++            if "speed" in o and not (isinstance(o["speed"], (int, float)) and o["speed"] > 0):
++                raise ValueError(f"WORKER_OVERRIDES['{wid}']['speed']: 양수여야 함 (현재 {o['speed']})")
+diff --git a/src/model/simulation.py b/src/model/simulation.py
+index 1f88e04..8f6e260 100755
+--- a/src/model/simulation.py
++++ b/src/model/simulation.py
+@@ -46,7 +46,7 @@ from src.entities.batch import Batch
+ from src.entities.order import make_parts
+ from src.model.config import SimConfig
+ from src.model.order_source import check_orders_for_config, estimate_build_time, load_orders, random_order
+-from src.resources.resources import FactoryResources
++from src.resources.resources import FactoryResources, worker_home, worker_speed
+ from src.scheduler import dispatch
+ from src.utils.calendar import make_calendar
+ from src.utils.random_utils import make_streams, sample
+@@ -75,6 +75,7 @@ class SimulationResult:
+     amr_queue: list = field(default_factory=list)       # [AMR 요청, 배정(None=대기 중)]
+     worker_home: dict = field(default_factory=dict)     # 작업자 -> 시작 위치 (Replay 용)
+     buffer_wait: list = field(default_factory=list)     # [버퍼 "wash"/"uv", 자리 대기 시작, 확보(None=대기 중)]
++    help_log: list = field(default_factory=list)        # (지원자, 지원한 역할, 시작, 끝) 다기능 작업자 지원 구간
+ 
+ 
+ class VPPSimulation:
+@@ -107,8 +108,12 @@ class VPPSimulation:
+         self._ps_cache = {}               # (대상 종류, 이벤트, 공정) -> (공정, 상태) — 주문 Current State 갱신용
+         # 이동: 작업자·AMR 의 현재 위치 ("방" = 작업 위치, "방:door" = 그 방 문 앞 복도)
+         self.walking = cfg.MOVE_TIME_MODE == "distance"
+-        self.worker_loc = {w: self._room(self._ROLE_HOME[role]) for role, ids in self.res.workers.items() for w in ids}
++        # 시작 위치 = 사람별 설정 (WORKER_OVERRIDES) > 역할 기본값 (WORKER_HOME) [교수 피드백 7]
++        self.worker_loc = {w: worker_home(cfg, w) for ids in self.res.workers.values() for w in ids}
+         self.worker_home = dict(self.worker_loc)
++        # 다기능 작업자 지원: 대기 중인 지원 요청 [역할, 이벤트, 작업 장소] (요청 순서) · 지원 기록
++        self.help_wait = []
++        self.help_log = []
+         self.amr_loc = {a: cfg.AMR_HOME + DOOR for a in self.res.amr_ids}
+         self.amr_trips = []
+         self.amr_queue = []
+@@ -149,7 +154,7 @@ class VPPSimulation:
+         return SimulationResult(cfg, self.orders, self.batches, self.log, env.now, self.cal, caps,
+                                 self.res.all_units, self.resin_log, self.printed_parts, self.load_queue,
+                                 self.res.workers, self.machine_phases, self.worker_queue, self.unit_jobs,
+-                                self.amr_trips, self.amr_queue, self.worker_home, self.buffer_wait)
++                                self.amr_trips, self.amr_queue, self.worker_home, self.buffer_wait, self.help_log)
+ 
+     # =====================================================
+     # 공통 도구
+@@ -249,42 +254,109 @@ class VPPSimulation:
+         ref / process: 이벤트 로그 order_id · process 열 (_log 참고).
+         on_start: 첫 작업이 실제로 시작되는 순간 호출 (설비 상태 Setup 전환용 — 기록만).
+         """
+-        resource = getattr(self.res, res_name)
+         t_req = self.env.now
+         wait_rec = [res_name, t_req, None]
+         self.worker_queue.append(wait_rec)
+-        with resource.request() as req:
++        dest0 = self._task_locs(tasks[0][0], process)[0] if tasks else None
++        who, slot_role, slot = yield from self._acquire(res_name, dest0)
++        t_got = self.env.now
++        try:
++            for i, (task, hours) in enumerate(tasks):
++                if callable(hours):                               # 사람 속도에 따라 달라지는 이동 (운반)
++                    hours = hours(who)
++                a, b = self._task_locs(task, process)
++                walked = yield from self._walk_to(who, slot_role, a, t_req if wait_rec[2] is None else None)
++                if walked is not None and wait_rec[2] is None:
++                    wait_rec[2] = walked                          # 대기 = 요청 -> 이 작업자가 움직이기 시작
++                yield from self.cal.wait_open(self.env)          # 근무시간이 될 때까지 대기한 뒤 기록
++                start = self.env.now
++                wait = 0.0
++                if wait_rec[2] is None:
++                    wait_rec[2] = start
++                    wait = start - t_req                         # 자원 대기 + 근무시간 대기
++                self._log(start, entity_type, entity_id, f"{task}_START", who,
++                          f"wait={wait:.2f}h" if wait > 1e-9 else "", ref, process)
++                if i == 0 and on_start is not None:
++                    on_start()
++                yield from self.cal.delay(self.env, hours)
++                self._log(self.env.now, entity_type, entity_id, f"{task}_END", who, "", ref, process)
++                # 점유는 그 사람 역할 자리로 기록 (지원자는 자기 역할 자리를 비우고 왔으므로 자기 역할 가동률에 포함)
++                self.log.add_busy(slot_role, start, self.env.now, hours)
++                self.log.add_person_busy(who, slot_role, start, self.env.now, hours)
++                if self.walking and b is not None:
++                    self.worker_loc[who] = b
++        finally:
++            self._release(who, slot_role, slot, res_name, t_got)
++
++    # ---- 작업자 확보 · 반납 (다기능 작업자 지원 포함)
++    def _acquire(self, res_name, dest):
++        """
++        역할 res_name 의 작업자 1명 확보 -> (작업자, 자리 역할, 자리 요청).
++          - 기본: 역할 대기열(FIFO)에서 자리를 받고, 빈 사람 중 dest 에 가장 가까운 사람
++          - 다기능 작업자 [교수 피드백 7]: 자리가 없어 기다려야 할 때, 이 역할을 지원할 수 있는 다른 역할 사람이
++            한가하면(자기 역할 대기열 비어 있음) 그 사람이 대신 맡음. 둘 중 먼저 되는 쪽 (비선점: 일을 끝까지 함)
++          지원자가 설정되지 않은 역할은 기존 방식과 완전히 같음.
++          - Pooled: 모든 일이 한 줄(먼저 온 순서)로 기다리고, 그 일을 할 줄 아는 빈 사람 중 가장 가까운 사람이 맡음.
++            자리는 그 사람의 주 역할 자리로 기록 (역할별 가동률 = 주 역할이 같은 사람들의 가동률)
++        """
++        if self.res.pooled:                                          # Pooled: 역할 대기열 없이 할 줄 아는 사람 누구나
++            ask = self.env.event()
++            self.help_wait.append([res_name, ask, dest])
++            self._offer_help()
++            yield ask
++            return ask.value
++        resource = getattr(self.res, res_name)
++        req = resource.request()
++        if not req.triggered and self.res.helpers.get(res_name):
++            ask = self.env.event()
++            self.help_wait.append([res_name, ask, dest])
++            self._offer_help()
++            yield req | ask
++            if req.triggered:                                         # 자기 역할 자리를 받음 -> 지원 요청 취소
++                self._cancel_help(ask)
++            else:                                                     # 지원자가 먼저 -> 역할 대기열에서 빠짐
++                req.cancel()
++                return ask.value
++        else:
+             yield req
+-            dest0 = self._task_locs(tasks[0][0], process)[0] if tasks else None
+-            who = self.res.take_worker(res_name, self._nearest(dest0))
+-            try:
+-                for i, (task, hours) in enumerate(tasks):
+-                    a, b = self._task_locs(task, process)
+-                    walked = yield from self._walk_to(who, res_name, a, t_req if wait_rec[2] is None else None)
+-                    if walked is not None and wait_rec[2] is None:
+-                        wait_rec[2] = walked                          # 대기 = 요청 -> 이 작업자가 움직이기 시작
+-                    yield from self.cal.wait_open(self.env)          # 근무시간이 될 때까지 대기한 뒤 기록
+-                    start = self.env.now
+-                    wait = 0.0
+-                    if wait_rec[2] is None:
+-                        wait_rec[2] = start
+-                        wait = start - t_req                         # 자원 대기 + 근무시간 대기
+-                    self._log(start, entity_type, entity_id, f"{task}_START", who,
+-                              f"wait={wait:.2f}h" if wait > 1e-9 else "", ref, process)
+-                    if i == 0 and on_start is not None:
+-                        on_start()
+-                    yield from self.cal.delay(self.env, hours)
+-                    self._log(self.env.now, entity_type, entity_id, f"{task}_END", who, "", ref, process)
+-                    self.log.add_busy(res_name, start, self.env.now, hours)
+-                    self.log.add_person_busy(who, res_name, start, self.env.now, hours)
+-                    if self.walking and b is not None:
+-                        self.worker_loc[who] = b
+-            finally:
+-                self.res.release_worker(res_name, who)
++        return self.res.take_worker(res_name, self._nearest(dest)), res_name, req
++
++    def _release(self, who, slot_role, slot, res_name=None, t_got=None):
++        """작업자 반납 (자리 역할의 빈 사람 + 자리). 지원이었으면 기록하고, 다른 지원 요청에 기회를 줌."""
++        self.res.release_worker(slot_role, who)
++        getattr(self.res, slot_role).release(slot)
++        if res_name is not None and slot_role != res_name:
++            self.help_log.append((who, res_name, t_got, self.env.now))
++        if self.help_wait:
++            self._offer_help()
++
++    def _offer_help(self):
++        """
++        대기 중인 요청(먼저 온 순서)마다 지금 한가한 사람 중 작업 장소에 가장 가까운 사람을 붙임.
++        cross = 다른 역할 지원자 / pooled = 그 일을 할 줄 아는 모든 사람 (같은 거리면 명단 순서).
++        """
++        for rec in list(self.help_wait):
++            role, ask, dest = rec
++            free = [w for w in self.res.helpers[role] if self.res.can_help(w)]
++            if not free:
++                continue
++            near = self._nearest(dest)
++            order = self.res.helpers[role]
++            w = min(free, key=lambda h: ((near(h) if near else 0.0), order.index(h)))
++            slot_role, slot = self.res.take_helper(w)
++            self.help_wait.remove(rec)
++            ask.succeed((w, slot_role, slot))
++
++    def _cancel_help(self, ask):
++        """지원 요청 취소. 이미 지원자가 붙었으면 (같은 순간 자기 역할 자리도 남) 지원자를 돌려보냄."""
++        for rec in self.help_wait:
++            if rec[1] is ask:
++                self.help_wait.remove(rec)
++                return
++        if ask.triggered:
++            self._release(*ask.value)
+ 
+     # ---- 위치 · 거리 · 이동
+-    _ROLE_HOME = {"job_assignment_workers": "Job Assignment", "post_process_workers": "Support Removal",
+-                  "quality_inspectors": "Inspection", "packers": "Packaging", "printer_operators": "VPP Build"}
+     # AMR 모드에서 출발 방 작업 위치 -> 문 앞 선반까지 들고 나오는 사람 (보내는 쪽). 받는 쪽은 기존 규칙 그대로
+     _SENDER = {"1_PRINT_TO_REMOVAL": "post_process_workers", "2_TO_WASHING": "post_process_workers",
+                "3_TO_UV": "post_process_workers", "4_TO_SUPPORT": "post_process_workers",
+@@ -308,6 +380,14 @@ class VPPSimulation:
+     def _hours(meters, speed):
+         return meters / speed / 3600.0
+ 
++    def _speed(self, who, base):
++        """작업자 who 의 이동 속도 [m/s] = 기본 속도 × 사람별 배율 (WORKER_OVERRIDES 의 speed, 기본 1.0)."""
++        return base * worker_speed(self.cfg, who)
++
++    def _carry_time(self, meters, extra=0.0):
++        """짐 들고 meters 이동 + extra [h]. 누가 맡을지 정해진 뒤 그 사람 속도로 계산 (_work 가 호출)."""
++        return lambda who: self._hours(meters, self._speed(who, self.cfg.CARRY_SPEED_M_S)) + extra
++
+     def _task_locs(self, task, process=None):
+         """작업 (시작 위치, 끝 위치). 실물 없는 단계(Virtual)는 (None, None)."""
+         rp = route_parts(task)
+@@ -335,7 +415,7 @@ class VPPSimulation:
+             return None
+         yield from self.cal.wait_open(self.env)
+         start = self.env.now
+-        hours = self._hours(self._dist(here, dest), self.cfg.WALK_SPEED_M_S)
++        hours = self._hours(self._dist(here, dest), self._speed(who, self.cfg.WALK_SPEED_M_S))
+         wait = start - t_req if t_req is not None else 0.0
+         self._log(start, "WORKER", who, "WALK_START", who, f"{here}->{dest}" + (f" wait={wait:.2f}h" if wait > 1e-9 else ""))
+         yield from self.cal.delay(self.env, hours)
+@@ -361,15 +441,17 @@ class VPPSimulation:
+             if c.MOVE_TIME_MODE == "fixed":
+                 hours = self._t(c.DEFAULT_TRANSPORT_TIME, "transport")
+             else:
+-                hours = self._hours(self._dist(*self._task_locs(task)), c.CARRY_SPEED_M_S)
++                hours = self._carry_time(self._dist(*self._task_locs(task)))
+             yield from self._work(res_name, [(task, hours)] + then, entity_type, entity_id, ref)
+             return
+-        carry = self._hours(c.ROOM_DEPTH_M, c.CARRY_SPEED_M_S)          # 작업 위치 <-> 문 앞 선반
++        # 작업 위치 <-> 문 앞 선반 (방 깊이) 을 짐 들고 이동 + 선반 놓기/꺼내기. 이동 부분은 맡은 사람 속도로 계산
+         yield from self._work(self._SENDER[segment],
+-                              [(f"HANDOFF_{segment}", carry + self._t(c.SHELF_HANDLING_TIME, "transport"))],
++                              [(f"HANDOFF_{segment}",
++                                self._carry_time(c.ROOM_DEPTH_M, self._t(c.SHELF_HANDLING_TIME, "transport")))],
+                               entity_type, entity_id, ref)
+         yield from self._amr_carry(segment, entity_type, entity_id, ref)
+-        yield from self._work(res_name, [(f"RECEIVE_{segment}", self._t(c.SHELF_HANDLING_TIME, "transport") + carry)]
++        yield from self._work(res_name, [(f"RECEIVE_{segment}",
++                                          self._carry_time(c.ROOM_DEPTH_M, self._t(c.SHELF_HANDLING_TIME, "transport")))]
+                               + then, entity_type, entity_id, ref)
+ 
+     def _amr_carry(self, segment, entity_type, entity_id, ref):
+@@ -672,10 +754,12 @@ class VPPSimulation:
+                 passed.append(p)
+         if not passed:
+             return
+-        packer = "quality_inspectors" if self.res.packers is None else "packers"   # 받는 쪽(포장 담당)이 이동
++        # 포장 담당이 있으면(주 역할 포장원, 또는 Pooled 에서 포장 기술 보유자) 포장 담당, 없으면 검사원 겸직
++        has_packer = self.res.can_do("packers")
++        packer = "packers" if has_packer else "quality_inspectors"   # 받는 쪽(포장 담당)이 이동
+         yield from self._transport(packer, "BATCH", b.batch_id, "6_TO_PACKING", passed)
+         for p in passed:
+-            if self.res.packers is None:
++            if not has_packer:
+                 yield from self._pack(p, packer)                 # 검사원 겸직: 차례로 포장
+             else:
+                 self.env.process(self._pack(p, packer))          # 포장 담당: 부품별 병렬 요청
+@@ -782,28 +866,27 @@ class VPPSimulation:
+         t_req = env.now
+         wait_rec = ["quality_inspectors", t_req, None]
+         self.worker_queue.append(wait_rec)
+-        with self.res.quality_inspectors.request() as req:
+-            yield req
+-            room = self._room("Inspection")
+-            who = self.res.take_worker("quality_inspectors", self._nearest(room))
+-            try:
+-                walked = yield from self._walk_to(who, "quality_inspectors", room, t_req)
+-                wait_rec[2] = walked
+-                yield from self.cal.wait_open(env)               # 근무시간이 될 때까지 대기한 뒤 기록
+-                start = env.now
+-                wait = 0.0
+-                if wait_rec[2] is None:
+-                    wait_rec[2], wait = start, start - t_req
+-                self._log(start, "PART", p.part_id, "INSPECTION_START", who,
+-                          f"wait={wait:.2f}h" if wait > 1e-9 else "", p)
+-                d = self._t(c.INSPECTION_TIME)
+-                yield from self.cal.delay(env, d)
+-                defect = c.INSPECTION_FAILURE_RATE > 0 and self.rng["quality"].random() < c.INSPECTION_FAILURE_RATE
+-                self._log(env.now, "PART", p.part_id, "INSPECTION_END", who, "FAIL" if defect else "PASS", p)
+-                self.log.add_busy("quality_inspectors", start, env.now, d)
+-                self.log.add_person_busy(who, "quality_inspectors", start, env.now, d)
+-            finally:
+-                self.res.release_worker("quality_inspectors", who)
++        room = self._room("Inspection")
++        who, slot_role, slot = yield from self._acquire("quality_inspectors", room)
++        t_got = env.now
++        try:
++            walked = yield from self._walk_to(who, slot_role, room, t_req)
++            wait_rec[2] = walked
++            yield from self.cal.wait_open(env)               # 근무시간이 될 때까지 대기한 뒤 기록
++            start = env.now
++            wait = 0.0
++            if wait_rec[2] is None:
++                wait_rec[2], wait = start, start - t_req
++            self._log(start, "PART", p.part_id, "INSPECTION_START", who,
++                      f"wait={wait:.2f}h" if wait > 1e-9 else "", p)
++            d = self._t(c.INSPECTION_TIME)
++            yield from self.cal.delay(env, d)
++            defect = c.INSPECTION_FAILURE_RATE > 0 and self.rng["quality"].random() < c.INSPECTION_FAILURE_RATE
++            self._log(env.now, "PART", p.part_id, "INSPECTION_END", who, "FAIL" if defect else "PASS", p)
++            self.log.add_busy(slot_role, start, env.now, d)
++            self.log.add_person_busy(who, slot_role, start, env.now, d)
++        finally:
++            self._release(who, slot_role, slot, "quality_inspectors", t_got)
+         if defect:
+             self._reject(p, "INSPECTION_FAILED")
+         return not defect
+diff --git a/src/resources/resources.py b/src/resources/resources.py
+index 5c682f7..09013c0 100755
+--- a/src/resources/resources.py
++++ b/src/resources/resources.py
+@@ -99,6 +99,30 @@ def worker_ids(role, n):
+     return [f"{WORKER_PREFIX[role]}{i + 1}" for i in range(n)]
+ 
+ 
++# 역할 -> 인원수 설정 이름 (parameters.py)
++ROLE_COUNT_KEY = {"job_assignment_workers": "JOB_ASSIGNMENT_WORKER_COUNT",
++                  "post_process_workers": "POST_PROCESS_WORKER_COUNT",
++                  "quality_inspectors": "QUALITY_INSPECTOR_COUNT", "packers": "PACKER_COUNT",
++                  "printer_operators": "PRINTER_OPERATOR_COUNT"}
++
++
++def worker_home(cfg, worker_id):
++    """작업자의 시작 위치(방): 사람별 덮어쓰기(WORKER_OVERRIDES) > 역할 기본값(WORKER_HOME)."""
++    o = cfg.WORKER_OVERRIDES.get(worker_id) or {}
++    return o.get("home") or cfg.WORKER_HOME[role_of(worker_id)]
++
++
++def worker_speed(cfg, worker_id):
++    """작업자의 속도 배율 (1.0 = 기본 WALK_SPEED_M_S · CARRY_SPEED_M_S). 걷기·운반 모두에 곱함."""
++    return float((cfg.WORKER_OVERRIDES.get(worker_id) or {}).get("speed", 1.0))
++
++
++def worker_skills(cfg, worker_id):
++    """작업자가 '지원'할 수 있는 다른 역할 목록 (WORKER_OVERRIDES 의 skills, 자기 역할 제외)."""
++    own = role_of(worker_id)
++    return [r for r in (cfg.WORKER_OVERRIDES.get(worker_id) or {}).get("skills", ()) if r != own]
++
++
+ class FactoryResources:
+     def __init__(self, env, cfg, fail_rng):
+         self.env = env
+@@ -129,10 +153,13 @@ class FactoryResources:
+         self.pools = {"vpp_printers": self.printer_pool, "washing_machines": self.washing_pool,
+                       "uv_curing_machines": self.uv_pool}
+         # Human resources
+-        self.job_assignment_workers = simpy.Resource(env, capacity=cfg.JOB_ASSIGNMENT_WORKER_COUNT)
+-        self.post_process_workers = simpy.Resource(env, capacity=cfg.POST_PROCESS_WORKER_COUNT)
+-        self.quality_inspectors = simpy.Resource(env, capacity=cfg.QUALITY_INSPECTOR_COUNT)
+-        self.packers = simpy.Resource(env, capacity=cfg.PACKER_COUNT) if cfg.PACKER_COUNT else None
++        # 역할 자원 = 그 역할이 '주 역할'인 사람 수만큼의 자리. Pooled 모드에서는 0명인 역할도 허용 (자원 없음)
++        def staff(n):
++            return simpy.Resource(env, capacity=n) if n else None
++        self.job_assignment_workers = staff(cfg.JOB_ASSIGNMENT_WORKER_COUNT)
++        self.post_process_workers = staff(cfg.POST_PROCESS_WORKER_COUNT)
++        self.quality_inspectors = staff(cfg.QUALITY_INSPECTOR_COUNT)
++        self.packers = staff(cfg.PACKER_COUNT)
+         self.printer_operators = (simpy.Resource(env, capacity=cfg.PRINTER_OPERATOR_COUNT)
+                                   if cfg.PRINTER_OPERATOR_COUNT else None)
+         # AMR (운반 로봇): 대기열 + 개별 ID (AMR1, AMR2 …)
+@@ -144,6 +171,25 @@ class FactoryResources:
+         self.workers = {role: worker_ids(role, self.capacity_of(role)) for role in WORKER_PREFIX
+                         if self.capacity_of(role) > 0}
+         self._free = {role: list(range(len(ids))) for role, ids in self.workers.items()}
++        # 작업자 배치 방식 [교수 피드백 7] (WORKFORCE_MODE)
++        #   dedicated : 주 역할만 (skills 무시) — 기존 모델
++        #   cross     : 주 역할 우선 + 한가할 때 skills 역할 지원. helpers = 역할 -> 지원 가능한 '다른 역할' 사람
++        #   pooled    : 역할 소속 없음. 일이 생기면 그 일을 할 줄 아는 사람(주 역할 + skills) 누구나.
++        #               helpers = 역할 -> 그 일을 할 수 있는 모든 사람 (주 역할 사람 포함)
++        self.mode = cfg.WORKFORCE_MODE
++        self.pooled = self.mode == "pooled"
++        self.helpers = {}
++        if self.mode != "dedicated":
++            for ids in self.workers.values():
++                for w in ids:
++                    can = ([role_of(w)] if self.pooled else []) + worker_skills(cfg, w)
++                    for r in can:
++                        if self.pooled or r in self.workers:            # cross: 인원 0 인 역할은 지원 대상 아님
++                            self.helpers.setdefault(r, []).append(w)
++
++    def can_do(self, role):
++        """그 일을 맡을 사람이 있는지 (주 역할 사람, 또는 Pooled 에서 그 기술을 가진 사람)."""
++        return role in self.workers or (self.pooled and bool(self.helpers.get(role)))
+ 
+     def take_worker(self, role, key=None):
+         """
+@@ -162,6 +208,26 @@ class FactoryResources:
+     def release_worker(self, role, worker_id):
+         heapq.heappush(self._free[role], self.workers[role].index(worker_id))
+ 
++    def can_help(self, worker_id):
++        """
++        지원 가능 = 그 사람이 비어 있고, 자기 역할에 빈자리가 있고, 자기 역할 대기열이 비어 있음 (자기 일 우선).
++        Pooled 모드에서는 역할 대기열을 쓰지 않으므로 = 그 사람이 비어 있음.
++        """
++        role = role_of(worker_id)
++        res = getattr(self, role)
++        return (self.workers[role].index(worker_id) in self._free[role]
++                and res.count < res.capacity and not res.queue)
++
++    def take_helper(self, worker_id):
++        """지원자 확보: 자기 역할 자리 1개를 즉시 점유(그동안 자기 역할 일은 못 받음) + 빈 사람 목록에서 뺌."""
++        role = role_of(worker_id)
++        slot = getattr(self, role).request()                     # can_help 이면 바로 승인 (users 에 즉시 들어감)
++        assert slot.triggered
++        free = self._free[role]
++        free.remove(self.workers[role].index(worker_id))
++        heapq.heapify(free)
++        return role, slot
++
+     def capacity_of(self, name):
+         if name == "vpp_printers":
+             return len(self.printer_units)                 # 0대면 0 (대기열 자리 1 은 구현상 자리)
+diff --git a/src/validation/crosscheck.py b/src/validation/crosscheck.py
+index 6c80acf..00ae770 100755
+--- a/src/validation/crosscheck.py
++++ b/src/validation/crosscheck.py
+@@ -20,7 +20,7 @@ from collections import Counter
+ 
+ from src.analysis.event_schema import route_parts
+ from src.analysis.kpi import kpis, measure_start
+-from src.resources.resources import role_of
++from src.resources.resources import role_of, worker_speed
+ from src.utils.random_utils import mean, std
+ from src.validation.invariants import check
+ from src.validation.locations import DOOR, amr_tasks, order_jumps, room_of, worker_jumps, worker_tasks
+@@ -156,15 +156,19 @@ def _move_rows(res, t0):
+         if e is None or s < t0 or a == b:
+             continue
+         d = _distance(cfg, a, b)
++        f = worker_speed(cfg, w)                                 # 사람별 속도 배율 (기본 1.0)
+         if task == "WALK":
+-            exp, tol = d / cfg.WALK_SPEED_M_S / 3600, tol_s
++            exp, tol = d / (cfg.WALK_SPEED_M_S * f) / 3600, tol_s
+         elif task.startswith(("HANDOFF_", "RECEIVE_")):
+-            exp, tol = d / cfg.CARRY_SPEED_M_S / 3600 + shelf_m, tol_s + 3 * shelf_sd
++            exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600 + shelf_m, tol_s + 3 * shelf_sd
+         else:                                                    # 사람이 직접 운반 (worker 모드)
+-            exp, tol = d / cfg.CARRY_SPEED_M_S / 3600, tol_s
++            exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600, tol_s
+         n += 1
+         bad += abs(cal.work_hours(s, e) - exp) > tol
+-    rows = [_row("작업자 이동시간 = 거리 ÷ 속도", f"걷기 {cfg.WALK_SPEED_M_S} m/s · 짐 {cfg.CARRY_SPEED_M_S} m/s",
++    custom = ", ".join(f"{w} ×{o['speed']:g}" for w, o in sorted(cfg.WORKER_OVERRIDES.items())
++                       if o and o.get("speed", 1.0) != 1.0)
++    rows = [_row("작업자 이동시간 = 거리 ÷ 속도", f"걷기 {cfg.WALK_SPEED_M_S} m/s · 짐 {cfg.CARRY_SPEED_M_S} m/s"
++                 + (f" (사람별 배율 {custom})" if custom else ""),
+                  f"불일치 {bad}건 / {n}건", n, "OK" if bad == 0 else "확인 필요",
+                  "이동마다 (방 깊이 + 문 사이 거리) ÷ 속도, 0.01초 이내")]
+     if cfg.TRANSPORT_ENABLED and cfg.TRANSPORT_MODE == "amr":
+diff --git a/tests/test_worker_flex.py b/tests/test_worker_flex.py
+new file mode 100644
+index 0000000..4dfa948
+--- /dev/null
++++ b/tests/test_worker_flex.py
+@@ -0,0 +1,252 @@
++# -*- coding: utf-8 -*-
++"""
++작업자 유연화 [교수 피드백 7: 사람 수·속도·위치를 고정하지 말 것].
++  - 기본값(WORKER_HOME 기본 · WORKER_OVERRIDES 없음) = 기존 모델과 이벤트 로그까지 같음
++  - 사람별 시작 위치 · 속도 배율이 실제 이동시간·위치에 반영됨 (교차 검증 · 순간이동 0건)
++  - 잘못된 설정은 실행 전에 오류
++"""
++import pytest
++
++from dashboard import data
++from src.analysis.kpi import kpis
++from src.model.config import SimConfig
++from src.model.simulation import VPPSimulation
++from src.validation.crosscheck import cross_checks
++from src.validation.locations import worker_jumps, worker_tasks
++
++# 1주 · 기본 가정값 (거리 기반 이동 · AMR 운반) — 사람 이동이 실제로 많이 일어나는 설정
++BASE = dict(ORDER_SOURCE="random", RANDOM_SEED=42, WARMUP_TIME=0, SIMULATION_TIME=168)
++
++
++def _run(**over):
++    cfg = SimConfig.from_parameters().replace(**{**BASE, **over})
++    return VPPSimulation(cfg, verbose=False, keep_events=True).run()
++
++
++def _events(res):
++    return [(round(e.sim_time, 9), e.entity_id, e.event, e.resource) for e in res.log.events]
++
++
++@pytest.fixture(scope="module")
++def base_res():
++    return _run()
++
++
++def test_defaults_reproduce_old_model(base_res):
++    """명시적으로 기본값을 넣어도 (대시보드 경로 포함) 결과·이벤트 로그가 그대로."""
++    d = data.default_workers()
++    again = _run(**data.worker_overrides(d))
++    assert _events(again) == _events(base_res)
++    assert base_res.worker_home["PP1"] == "Post-processing Room" and base_res.worker_home["QI1"] == "Inspection Room"
++
++
++def test_headcount_from_dashboard_tuple():
++    counts, walk, carry, homes, ov, mode = data.default_workers()
++    res = data.run("Normal", 1, 42, "FCFS", None, ((2, 4, 2, 1), walk, carry, homes, ov, mode))
++    assert res.workers["post_process_workers"] == ["PP1", "PP2", "PP3", "PP4"]
++    assert res.workers["quality_inspectors"] == ["QI1", "QI2"] and res.workers["packers"] == ["PK1"]
++    assert len(res.workers["job_assignment_workers"]) == 2
++
++
++def test_start_room_per_person():
++    res = _run(WORKER_OVERRIDES={"PP3": {"home": "Wash Room"}})
++    assert res.worker_home["PP3"] == "Wash Room" and res.worker_home["PP1"] == "Post-processing Room"
++    first = next(t for t in worker_tasks(res) if t[0] == "PP3")
++    assert first[5].split(":")[0] == "Wash Room"                       # 첫 이동은 세척실에서 출발
++    assert worker_jumps(res) == []                                      # 순간이동 0건
++
++
++def test_role_start_room():
++    home = {**SimConfig.from_parameters().WORKER_HOME, "quality_inspectors": "Packing Room"}
++    res = _run(WORKER_HOME=home)
++    assert res.worker_home["QI1"] == "Packing Room" and worker_jumps(res) == []
++
++
++def test_speed_factor_changes_move_times(base_res):
++    slow = _run(WORKER_OVERRIDES={"PP1": {"speed": 0.5}})
++    walk = {"base": [], "slow": []}
++    for key, res in (("base", base_res), ("slow", slow)):
++        for w, s, e, task, *_ in worker_tasks(res):
++            if w == "PP1" and task == "WALK" and e is not None:
++                walk[key].append(res.calendar.work_hours(s, e))
++    assert walk["slow"] and walk["base"]
++    # 같은 거리면 2배 걸림 -> 평균 이동시간이 확실히 늘어남
++    assert sum(walk["slow"]) / len(walk["slow"]) > 1.5 * sum(walk["base"]) / len(walk["base"])
++    rows = cross_checks(slow)
++    move = next(r for r in rows if r["항목"] == "작업자 이동시간 = 거리 ÷ 속도")
++    assert move["판정"] == "OK" and "PP1 ×0.5" in move["설정"]
++
++
++def test_everyone_slower_means_longer_lead_time(base_res):
++    slow = _run(WALK_SPEED_M_S=0.3, CARRY_SPEED_M_S=0.3)
++    assert kpis(slow)["lead_calendar_h_mean"] > kpis(base_res)["lead_calendar_h_mean"]
++
++
++@pytest.mark.parametrize("over, msg", [
++    (dict(WORKER_OVERRIDES={"PP1": {"home": "Kitchen"}}), "ROOM_DOOR_X_M"),
++    (dict(WORKER_OVERRIDES={"PP1": {"speed": 0}}), "양수"),
++    (dict(WORKER_OVERRIDES={"Kim": {"speed": 1.2}}), "작업자 ID"),
++    (dict(WORKER_OVERRIDES={"PP1": {"skill": "x"}}), "형식"),
++    (dict(WORKER_HOME={"post_process_workers": "Wash Room"}), "빠짐"),
++])
++def test_bad_settings_raise(over, msg):
++    with pytest.raises(ValueError, match=msg):
++        SimConfig.from_parameters().replace(**over)
++
++
++def test_override_for_missing_person_is_ignored():
++    """인원을 줄여 비교할 때 (PP3 설정이 남아 있어도) 오류 없이 실행."""
++    res = _run(POST_PROCESS_WORKER_COUNT=2, WORKER_OVERRIDES={"PP3": {"speed": 0.8}})
++    assert res.workers["post_process_workers"] == ["PP1", "PP2"]
++
++
++# ---------------- 다기능 작업자 (다른 역할 지원)
++HELP = dict(POST_PROCESS_WORKER_COUNT=2, WORKFORCE_MODE="cross",
++            WORKER_OVERRIDES={"QI1": {"skills": ["post_process_workers"]}, "JA1": {"skills": ["post_process_workers"]}})
++PP_TASKS = ("PART_REMOVAL", "SUPPORT_REMOVAL", "SURFACE_TREATMENT", "LOADING", "UNLOADING", "HANDOFF_", "RECEIVE_")
++
++
++@pytest.fixture(scope="module")
++def help_res():
++    return _run(**HELP)
++
++
++def test_no_skills_means_no_help(base_res):
++    assert base_res.help_log == []
++
++
++def test_helpers_do_post_process_work(help_res):
++    assert help_res.help_log, "지원이 한 번도 없음"
++    assert {w for w, *_ in help_res.help_log} <= {"QI1", "JA1"}
++    assert {r for _, r, *_ in help_res.help_log} == {"post_process_workers"}
++    helped = {e.event.rsplit("_", 1)[0] for e in help_res.log.events
++              if e.resource in ("QI1", "JA1") and e.event.endswith("_START")}
++    assert any(t.startswith(PP_TASKS) for t in helped)                 # 후공정 작업을 실제로 함
++
++
++def test_help_keeps_invariants_and_crosschecks(help_res):
++    from src.validation.invariants import check
++    assert check(help_res) == []                                        # 동시 점유 ≤ 용량, 사람 겹침 없음 등
++    bad = [r for r in cross_checks(help_res) if r["판정"] not in ("OK", "참고")]
++    assert not bad, bad
++    assert worker_jumps(help_res) == []
++
++
++def test_helper_only_when_own_queue_empty(help_res):
++    """지원을 시작한 순간, 지원자 자기 역할에 기다리는 일이 없어야 함 (자기 일 우선)."""
++    for w, _, s, _ in help_res.help_log:
++        own = "quality_inspectors" if w.startswith("QI") else "job_assignment_workers"
++        waiting = [q for q in help_res.worker_queue if q[0] == own and q[1] < s - 1e-9
++                   and (q[2] is None or q[2] > s + 1e-9)]
++        # 자리를 이미 받은 요청(같은 역할 다른 사람)이 아니라 진짜 대기 중인 요청이 있으면 안 됨
++        assert len(waiting) <= len(help_res.workers[own]) - 1, (w, s, waiting[:2])
++
++
++def test_help_shortens_lead_time_when_short_staffed():
++    alone = kpis(_run(POST_PROCESS_WORKER_COUNT=2, SIMULATION_TIME=672))
++    helped = kpis(_run(**HELP, SIMULATION_TIME=672))
++    assert helped["lead_calendar_h_mean"] < alone["lead_calendar_h_mean"]
++
++
++def test_help_to_role_without_staff_is_ignored():
++    res = _run(PACKER_COUNT=0, WORKFORCE_MODE="cross", WORKER_OVERRIDES={"PP1": {"skills": ["packers"]}})
++    assert res.help_log == []
++
++
++def test_bad_skill_raises():
++    with pytest.raises(ValueError, match="없는 역할"):
++        SimConfig.from_parameters().replace(WORKER_OVERRIDES={"QI1": {"skills": ["cooks"]}})
++
++
++def test_dashboard_tuple_carries_skills(help_res):
++    cfg = SimConfig.from_parameters().replace(**HELP)
++    key = data.workers_key(cfg)
++    assert ("QI1", None, 1.0, ("post_process_workers",)) in key[4]
++    assert data.worker_overrides(key)["WORKER_OVERRIDES"]["QI1"] == {"skills": ["post_process_workers"]}
++    s = data.summarize(help_res)
++    from dashboard.i18n import HANGUL
++    for df in (s["workers"], s["help"]):
++        cells = [str(c) for c in df.columns] + [str(v) for col in df.columns for v in df[col] if isinstance(v, str)]
++        assert not [c for c in cells if HANGUL.search(c)]
++    assert s["help"]["Jobs"].sum() > 0
++    assert s["workers"].set_index("Worker").loc["QI1", "Other skills"] == "Post-process worker"
++
++
++def test_dedicated_mode_ignores_skills():
++    res = _run(POST_PROCESS_WORKER_COUNT=2, WORKER_OVERRIDES=HELP["WORKER_OVERRIDES"])     # 기본 = dedicated
++    assert res.help_log == []
++
++
++# ---------------- Pooled: 역할 소속 없이, 할 줄 아는 사람 누구나 [교수 피드백 7 '적재적소']
++ALL_SKILLS = ["job_assignment_workers", "post_process_workers", "quality_inspectors"]
++
++
++def _everyone(ja, pp, qi):
++    ids = [f"JA{i + 1}" for i in range(ja)] + [f"PP{i + 1}" for i in range(pp)] + [f"QI{i + 1}" for i in range(qi)]
++    return {w: {"skills": ALL_SKILLS} for w in ids}
++
++
++@pytest.fixture(scope="module")
++def pool_res():
++    return _run(WORKFORCE_MODE="pooled", WORKER_OVERRIDES=_everyone(3, 3, 1))
++
++
++def test_pooled_spreads_work_across_main_skills(pool_res):
++    from src.resources.resources import role_of
++    by_task = {}
++    for e in pool_res.log.events:
++        if role_of(e.resource) and e.event.endswith("_START"):
++            by_task.setdefault(e.event.rsplit("_", 1)[0], set()).add(role_of(e.resource))
++    # 후공정 일을 주 기술이 다른 사람(JA·QI)도 실제로 맡음 -> 역할에 묶이지 않음
++    assert {"job_assignment_workers", "quality_inspectors"} & by_task["SUPPORT_REMOVAL"]
++    assert len(pool_res.help_log) > 100
++
++
++def test_pooled_keeps_invariants_and_crosschecks(pool_res):
++    from src.validation.invariants import check
++    assert check(pool_res) == []
++    bad = [r for r in cross_checks(pool_res) if r["판정"] not in ("OK", "참고")]
++    assert not bad, bad
++    assert worker_jumps(pool_res) == []
++
++
++def test_pooled_only_skilled_people_do_a_task():
++    """검사 기술은 QI1 만 -> 검사는 QI1 만 함 (기술 제한은 그대로 지켜짐)."""
++    over = {w: {"skills": ["job_assignment_workers", "post_process_workers"]} for w in ("JA1", "JA2", "JA3", "PP1",
++                                                                                     "PP2", "PP3")}
++    res = _run(WORKFORCE_MODE="pooled", WORKER_OVERRIDES=over)
++    inspectors = {e.resource for e in res.log.events if e.event == "INSPECTION_START"}
++    assert inspectors == {"QI1"}
++
++
++def test_pooled_allows_zero_main_staff_if_someone_can_do_it():
++    over = {f"PP{i}": {"skills": ["job_assignment_workers"]} for i in range(1, 5)}
++    res = _run(WORKFORCE_MODE="pooled", JOB_ASSIGNMENT_WORKER_COUNT=0, POST_PROCESS_WORKER_COUNT=4,
++               WORKER_OVERRIDES=over)
++    assert "job_assignment_workers" not in res.workers
++    assert any(e.event == "JOB_ASSIGNMENT_START" and e.resource.startswith("PP") for e in res.log.events)
++    assert kpis(res)["throughput_per_week"] > 0
++
++
++def test_pooled_needs_someone_for_each_task():
++    with pytest.raises(ValueError, match="할 수 있는 사람이 없음"):
++        SimConfig.from_parameters().replace(WORKFORCE_MODE="pooled", JOB_ASSIGNMENT_WORKER_COUNT=0)
++    with pytest.raises(ValueError, match="1 이상"):
++        SimConfig.from_parameters().replace(WORKFORCE_MODE="cross", JOB_ASSIGNMENT_WORKER_COUNT=0)
++    with pytest.raises(ValueError, match="WORKFORCE_MODE"):
++        SimConfig.from_parameters().replace(WORKFORCE_MODE="flexible")
++
++
++def test_pooled_packing_skill_creates_packing_without_packers():
++    res = _run(WORKFORCE_MODE="pooled", WORKER_OVERRIDES={"PP1": {"skills": ["packers"]}})
++    packers = {e.resource for e in res.log.events if e.event == "PACKAGING_START"}
++    assert packers == {"PP1"}
++
++
++def test_pooled_dashboard_roundtrip(pool_res):
++    key = data.workers_key(pool_res.cfg)
++    assert key[5] == "pooled"
++    cfg = SimConfig.from_parameters().replace(**data.worker_overrides(key))
++    assert cfg.WORKFORCE_MODE == "pooled" and cfg.WORKER_OVERRIDES == pool_res.cfg.WORKER_OVERRIDES
++    s = data.summarize(pool_res)
++    assert s["help"]["Jobs"].sum() > 0

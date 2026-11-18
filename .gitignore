@@ -219,3 +219,8 @@ __marimo__/
 
 # Simulation outputs (python main.py 실행 결과)
 outputs/
+
+# Project
+data/private/
+.vscode/
+.idea/

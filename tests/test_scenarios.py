@@ -53,3 +53,20 @@ def test_urgent_share_changes_but_arrivals_do_not(logic_cfg):
 def test_main_rejects_bad_preset_usage(argv):
     r = subprocess.run([sys.executable, "main.py", *argv], capture_output=True)
     assert r.returncode == 2, r.stderr.decode(errors="replace")
+
+
+def test_with_limits_preset_turns_on_suggested_limits():
+    """'With Limits' = Normal + 추천 상한 4종. 사이드바 처음 값·build_config 가 같은 값을 쓰고, 기본값은 '제한 없음' 그대로."""
+    from dashboard import data
+    assert data.scenario_limits("With Limits") == (1, 225, 40, 45)
+    assert data.scenario_limits("Normal") == data.default_limits()
+    cfg = data.build_config("With Limits", 1, 42, "FCFS", limits=data.scenario_limits("With Limits"))
+    assert tuple(cfg.values[k] for k in data.LIMIT_KEYS) == (1, 225, 40, 45)
+    assert cfg.arrival_rate_per_week == SimConfig.from_parameters().replace(SCENARIO="Normal").arrival_rate_per_week
+    assert all(v is None for v in data.default_limits())          # parameters.py 기본값은 제한 없음 (기준 결과 유지)
+
+
+def test_with_limits_preset_runs_clean(logic_cfg):
+    cfg = apply_preset(logic_cfg, "With Limits").replace(SIMULATION_TIME=336, ORDER_ARRIVAL_RATE_PER_WEEK=15, RANDOM_SEED=3)
+    res = VPPSimulation(cfg).run()
+    assert check(res) == []

@@ -79,6 +79,23 @@ WASHING_LOAD_CAPACITY = 10           # 부품/로드 ⚠️
 UV_CURING_LOAD_CAPACITY = 15         # 부품/로드 ⚠️
 
 # =========================================================
+# Queue / buffer limits  [교수 피드백: 큐에 상한 — 값은 근거를 찾아 정할 것]   None = 제한 없음 (기존 동작)
+#   SPARE_BUILD_PLATFORMS : 예비(여분) 빌드 플랫폼 수. 프린터마다 플랫폼 1개가 달려 있고, 출력이 끝난 플랫폼은
+#                           탈거(Part Removal)가 끝나야 다시 빈 플랫폼이 됨. 빈 플랫폼이 없으면 프린터는 출력물을 단 채
+#                           Blocked (다음 출력 불가). 0 = 예비 없음 ⚠️ 인터뷰 확인 (예비 플랫폼 몇 개?)
+#   WIP_LIMIT             : 공장에 투입된 주문 수 상한 (CONWIP). 투입 = 작업 배정 시작, 완료(포장·폐기)되면 자리 반납.
+#                           자리가 없으면 새 주문은 접수 단계(전산)에서 대기 — 거절하지 않음 ⚠️
+#   WASH_BUFFER_PARTS     : 세척기 앞 대기 선반 용량 [부품]. 배치는 이 자리를 확보해야 플랫폼에서 탈거 시작
+#                           (자리 없음 -> 플랫폼이 안 비워짐 -> 예비 플랫폼이 없으면 프린터 Blocked) ⚠️
+#   UV_BUFFER_PARTS       : UV기 앞 대기 선반 용량 [부품]. 배치는 이 자리를 확보해야 세척 시작 ⚠️
+#   (선반 용량이 배치 부품 수보다 작으면 배치는 용량만큼만 확보 — 교착 방지. 로드가 설비에 들어가면 자리 반납)
+# =========================================================
+SPARE_BUILD_PLATFORMS = None
+WIP_LIMIT = None
+WASH_BUFFER_PARTS = None
+UV_BUFFER_PARTS = None
+
+# =========================================================
 # Processing time   (단위) 주문당 / 배치당 / 로드당 / 부품당
 # =========================================================
 JOB_ASSIGNMENT_TIME = ("tri", 2, 5, 12, "min")      # [2번] 주문당 ⚠️
@@ -112,6 +129,31 @@ POST_PROCESS_WORKER_COUNT = 3
 QUALITY_INSPECTOR_COUNT = 1
 PACKER_COUNT = 0
 PRINTER_OPERATOR_COUNT = 0
+
+# 작업자 유연화 [교수 피드백 7: 사람 수·속도·위치를 고정하지 말 것]
+#   인원수 = 위 *_COUNT, 걷기·운반 기본 속도 = 아래 WALK_SPEED_M_S · CARRY_SPEED_M_S
+#   WORKER_HOME      : 역할 -> 시작 위치(방). 일이 없을 때 이 방에서 출발 (방 이름 = ROOM_DOOR_X_M 의 키)
+#   WORKER_OVERRIDES : 사람별 덮어쓰기 {작업자 ID: {"home": 방, "speed": 속도 배율, "skills": [지원 역할]}}
+#                      speed  = 기본 속도에 곱하는 값 (1.0 = 기본, 0.8 = 20% 느림 · 신입, 1.2 = 20% 빠름)
+#                      skills = 다기능 작업자: 자기 역할 외에 '지원'할 수 있는 역할. 그 역할에 일이 밀려 있고
+#                               자기 역할 대기열이 비어 있을 때만 가서 맡음 (자기 일 우선, 맡은 일은 끝까지)
+#                      예) {"PP2": {"speed": 0.8}, "PP3": {"home": "Wash Room"},
+#                           "QI1": {"skills": ["post_process_workers"]}}
+#   기본값 = 기존 모델과 같음 (결과·이벤트 로그 동일). 대시보드 사이드바 Workers 에서 바꿀 수 있음
+WORKER_HOME = {
+    "job_assignment_workers": "Print Room",
+    "post_process_workers": "Post-processing Room",
+    "quality_inspectors": "Inspection Room",
+    "packers": "Packing Room",
+    "printer_operators": "Print Room",
+}
+WORKER_OVERRIDES = {}
+# 작업자 배치 방식
+#   "dedicated" : 주 역할만 함 (skills 무시) — 기존 모델
+#   "cross"     : 주 역할 우선, 자기 역할 대기열이 비어 한가할 때 skills 역할 지원
+#   "pooled"    : 역할 소속 없음. 일이 생기면 그 일을 할 줄 아는 사람(주 역할 + skills) 중
+#                 비어 있고 가장 가까운 사람이 맡음 (모든 일이 한 줄로 먼저 온 순서). 주 역할 0명도 가능
+WORKFORCE_MODE = "dedicated"
 
 # =========================================================
 # Working calendar  [공통1]

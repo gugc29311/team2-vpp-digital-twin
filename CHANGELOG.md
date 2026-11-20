@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.3.0 - 2026.11.20
+
+### Added
+- MES 콘솔 대시보드 `dashboard/mes_app.py`: 기존 대시보드(`dashboard/app.py`)와 별도로 실행하는 공장 관제 화면 (어두운 테마)
+  - 실행: `python -m streamlit run dashboard/mes_app.py --theme.base dark` 또는 `run_mes_dashboard.bat` (http://localhost:8600)
+  - 처음 열면 Normal · 1주 · seed 42 로 바로 실행
+- MES 콘솔 메뉴 7개
+  - `Status`: 가운데 3D 공장 + 왼쪽 공정 흐름(단계별 처리 · 대기 · 이동 주문 수) · KPI · 설비 상태, 오른쪽 납기 위험 주문 · 이벤트 피드. 3D 재생 시각에 맞춰 양옆 패널이 같이 바뀜
+  - `Orders`: 주문 목록 (상태 · 우선순위 · 검색 필터, 납기순), 주문 1건의 공정 진행 단계 · 이벤트 추적
+  - `Schedule`: 프린터별 플레이트(배치) 간트 차트 + 고장 · PM · Blocked 구간, 플레이트 표 (채움률 · 높이 · 출력시간)
+  - `Equipment`: 설비 카드 (선택 시각의 상태 · 지금 작업 · 가동률 · 고장), 상태별 시간, 작업자 · AMR 표
+  - `KPIs`: 처리량 · 납기 준수율 · 리드타임 · WIP · ρ · 재출력, 단계별 시간, 일별 출하 · WIP, 자원 가동률 · 병목
+  - `Run`: 공정 단계별 설정 (01 주문 ~ 06 포장·출하, 인력·운반, 고장). 기본값과 다른 값만 덮어써서 실행 (`parameters.py` 변경 없음)
+  - `Plates`: 플레이트별 부품 배치 그림, 출력시간 계산식 (셋업 + 층수 × 층당 시간), 같은 부품이 판 1장에 몇 개 들어가는지 계산기
+- `dashboard/mes_data.py`: MES 화면용 데이터 가공 (공정 흐름 · 주문/플레이트 표 · 판 배치 · Run 설정 항목)
+- `dashboard/mes_console.py`: MES 화면 HTML 조각 (현황 콘솔 · 상단 바 · 플레이트 그림 · 어두운 스타일)
+- `docs/MES_콘솔_화면_추가_2026-11-20.md`: 메뉴 설명, PBF(팀1) 화면과 다른 점
+
+### Changed
+- `src/__init__.py` `__version__` 0.1.0 → 0.3.0 (v0.2.0 에서 갱신 누락)
+- README: 버전, MES 콘솔 실행 명령 · 설명 · 폴더 구조, 테스트 수 309개
+
+### Tests
+- `test_mes_dashboard.py`: 덮어쓰기 없으면 기존 대시보드 결과와 같음, 공정 흐름 합계 = 시각 조회(`state_at`) WIP, 이벤트 피드 시간순,
+  판 배치 그림 겹침 없음, 출력시간 계산 = 모델 값, 주문 · 플레이트 표, Run 덮어쓰기, 화면 글자 영어
+- 전체 309개 통과
+
+### Notes
+- 기존 화면 · 모델 코드(`dashboard/app.py` · `data.py` · `replay3d.py`, `src/model/` 등, `config/`)는 수정 없음 → 시뮬레이션 결과는 v0.2.0과 같음
+- 판 배치 그림은 설명용 근사: 모델은 부품을 바닥 면적으로만 묶으므로, 같은 면적의 정사각형으로 배치해 표시
+- 플레이트는 모델 설정(`BUILD_PLATE_AREA_MM2` = 40,000)대로 200 × 200 mm로 표시
+
 ## v0.2.0 - 2026.11.19
 
 ### Added
@@ -18,8 +50,6 @@
 - 3D Factory Replay
   - LINK SL-600 / SL-1600 / SL-2300 모형, 앞면에 홈페이지 사진 (`dashboard/assets/photos/`), 상태는 LED 색으로 표시
   - 링크솔루션 공장 그림 배치 (`dashboard/layout.json`), 작업자를 사람 모양으로
-- 테스트: `test_queue_limits.py`, `test_worker_flex.py`, `test_dashboard_english.py`, `test_layout3d.py`, `test_sudden_changes.py`
-  (전체 298개 통과)
 
 ### Changed
 - `simulation.py`: 작업자 확보 · 반납을 `_acquire` / `_release` 로 정리
@@ -29,6 +59,14 @@
 ### Removed
 - v0.1.2 이전 작업본을 기준으로 해서 v0.1.2 의 일부 변경이 빠짐 (결과 영향 없음, 다음 버전에서 복구 예정):
   `main.py` `--out` 경로 처리, 3D Replay `st.iframe`, `test_replay.py` 테스트 2개, `__version__` 0.1.2
+
+### Tests
+- `test_queue_limits.py`: 상한을 넘지 않음, 상한이 없으면 넘음, 교착 없음, With Limits 프리셋
+- `test_worker_flex.py`: 기본값 = 기존 결과, 시작 위치 · 속도 반영, 순간이동 0건, 잘못된 설정 오류, 지원은 자기 대기열이 빌 때만
+- `test_dashboard_english.py`: 대시보드 화면 글자 영어
+- `test_layout3d.py`: 장비 종류 · 시뮬레이션 설비 연결 · 공장 그림 배치 · 홈페이지 사진
+- `test_sudden_changes.py`: 근무일만 비교, 실제 급변만 표시, 고장 단서, 로그 구간
+- 전체 298개 통과
 
 ### Notes
 - 3D 공장 배치는 화면만 바뀜. 이동 시간은 기존 일자형 복도 배치로 계산
@@ -58,8 +96,6 @@
 - `tools/verify_claims.py` + `docs/verify_claims.md`: 분석 해석 5개를 원인을 바꾸는 실험 · 시드 5개로 검증
 - `docs/VPP_검증_문서.md`: 손계산 비교 · 교차 검증 · 경계 조건 · 위치 연속성 · 해석 검증
 - 기록: `Part.batch`, `Part.batched_time`, `Batch.printer`, `SimulationResult.unit_jobs` (동작·난수 영향 없음)
-- 테스트: `tests/test_boundary.py` (불량 0, 고장 OFF/잦음, 인력 최소/넉넉, 처리시간 극단, 이동 OFF/1h 손계산, 순간이동 검출,
-  교차 검증), `tests/test_replay.py` (Replay 화면 데이터 = `state_at`, 설비 안 부품 = 작업 중, requirements 인코딩)
 
 ### Changed
 - `LOCATIONS`: 주문 접수·배치 구성 = `Virtual` (실물 없음, v0.1.1 의 `Print Room` 에서 변경). 작업 배정은 `Print Room` 유지.
@@ -80,6 +116,10 @@
 - Replay: 이동이 끝난 주문(예: ④ 도착 후 서포트 제거 대기)을 복도가 아니라 도착 방에 표시
 - `requirements.txt`: 한글 주석 때문에 한국어 Windows 의 pip 이 `UnicodeDecodeError` 로 설치 실패 -> 주석 영어로,
   `dashboard/data.py` 가 쓰는 `pandas` 추가
+
+### Tests
+- `test_boundary.py`: 불량 0, 고장 OFF/잦음, 인력 최소/넉넉, 처리시간 극단, 이동 OFF/1h 손계산, 순간이동 검출, 교차 검증
+- `test_replay.py`: Replay 화면 데이터 = `state_at`, 설비 안 부품 = 작업 중, requirements 인코딩
 
 ### Notes
 - 같은 시드에서 프린터 부하율 ρ 등 주요 KPI 는 v0.1.1 과 거의 같음. 이동 방식 변경으로 후공정 작업자 가동률이 낮아지고
@@ -110,8 +150,6 @@
 - 주문은 온라인 접수 -> `Order Desk` 방 제거. `LOCATIONS` 의 Order Reception · Job Assignment · Batch Formation 을
   `Print Room` 으로 변경 (KPI 영향 없음, 이벤트 로그 location 열만 변경)
 - Replay 방 배치: 윗줄을 "프린터실 (작업 배정·출력)" · 후공정실 2개로 재배치, 작업 배정 작업자(JA)는 프린터실에 표시
-
-### Documentation
 - README: 대시보드 실행 명령, `## 대시보드` 섹션(탭 구성 · Replay 사용법 · 3D 조작법), `dashboard/` 폴더 구조,
   이벤트 로그 location 설명(주문 데스크 없음), 공정 흐름에 온라인 접수 표기
 
@@ -167,7 +205,8 @@
 - `test_urgent_batch.py`, `test_scenarios.py`: 긴급 배치·프리셋
 - `test_extreme.py`: 수요 0, 자원 무한 → 대기 0, 과부하 → WIP 누적, 프린터 0대 → 완료 0 [명세서 14절 Level 5]
 
-## v0.0.3 — 2026.09.30
+## v0.0.3 - 2026.09.30
+
 ### Added
 - KPI: `throughput_per_week`, `tardiness_work_h_mean/total`, `wip_mean/max/little`,
   `printer_queue_mean/max`, `printer_wait_h_mean/p95`
@@ -196,14 +235,6 @@
 - `--preset` 사용 시 반복 결과 파일명·요약표 제목을 프리셋 이름으로 표기 (`replications_Rush_Order.csv`)
 - `BATCH_OPENED` 이벤트 `detail`에 긴급 전용 배치면 `urgent` 표시
 - `.gitignore`에 `data/private/` 추가
-
-### Fixed
-- `kpis()`에서 빠졌던 `lead_work_h_*`, `lead_work_rework_h_*`, `lead_calendar_h_*` 복원
-- `kpi.py` 들여쓰기 오류, `simulation.py` 클래스 본문의 잘못된 코드 제거
-- `throughput_per_week`, `daily_table`: 종료 시각에 완료된 주문 포함 (csv 모드에서 마지막 주문 1건이 빠지던 문제)
-- 주문 0건(측정 구간 길이 0)일 때 `kpis()`의 `ZeroDivisionError` -> `wip_*`, `printer_queue_*` 는 NaN
-
-### Documentation
 - README: 현재 버전·CHANGELOG 링크 추가, 파라미터 표기를 "최종 확정값" -> **"가정값(인터뷰 확인 전)"**으로 정정,
   새 옵션(`--weeks`, `--keep-events`, `--preset`) 예시·결과 파일·옵션 조합 오류 안내, `--reps` 소요시간(8코어 약 1분 · 4코어 약 8분)
 - GUIDE: `scheduler/dispatch.py`, `experiments/scenarios.py`, `validation/invariants.py` 설명, 새 KPI 표·출력 파일 표,
@@ -211,6 +242,12 @@
 - GUIDE §6: 긴급 전용 배치 실험 결과표 (2026-09-28, Rush Order 긴급 30%, 워밍업 5주 + 측정 20주, 시드 3개 평균)
   — 혼합 배치(기본값 `None`)가 납기 준수율 86.6%로 가장 좋음. 긴급 준수율 한계(약 57%)는 긴급 납기 여유 < 평균 리드타임에서 옴
 - GUIDE: `printer_rho` 79.9%를 캘리브레이션 확인값으로 표기
+
+### Fixed
+- `kpis()`에서 빠졌던 `lead_work_h_*`, `lead_work_rework_h_*`, `lead_calendar_h_*` 복원
+- `kpi.py` 들여쓰기 오류, `simulation.py` 클래스 본문의 잘못된 코드 제거
+- `throughput_per_week`, `daily_table`: 종료 시각에 완료된 주문 포함 (csv 모드에서 마지막 주문 1건이 빠지던 문제)
+- 주문 0건(측정 구간 길이 0)일 때 `kpis()`의 `ZeroDivisionError` -> `wip_*`, `printer_queue_*` 는 NaN
 
 ### Tests
 - `tests/test_kpi_events.py`: 계단함수 손계산, KPI 숫자 형식, Little 법칙, 미완료 지연 판정, Tardiness,
@@ -222,7 +259,8 @@
 - `tests/test_extreme.py` (Level 5 극한 조건): 수요 0, 주문 1건 리드타임 = 처리시간 합(46.5h), 자원 무한 -> 대기 0,
   과부하 150% -> WIP 누적, 불량 99% -> SHORT, 불량 50% + 재출력 -> 전부 완료, 용량 0·불량률 1 설정 거부
 
-## v0.0.2 — 2026.09.28
+## v0.0.2 - 2026.09.28
+
 ### Added
 - 가정값 로그 기반 VPP 공정 시뮬레이션 모델 (`src/model/simulation.py`)
   - Order Reception → Job Assignment → 배치 형성 → VPP Build → Part Removal → Washing → UV Curing → Support Removal → Surface Treatment → Inspection → Packaging
@@ -244,7 +282,8 @@
 - 검증: 30회 반복 결과가 가정값 로그 최종값과 일치 (Normal 기준 프린터 부하율 79.9%, 인력 가동률 JA 57.7% · 후공정 50.4% · 검사 55.6%)
 - 모든 값은 가정값 — 기업 인터뷰 후 갱신 예정
 
-## v0.0.1 — 2026.09.17
+## v0.0.1 - 2026.09.17
+
 ### Added
 - Repository 초기 구조 생성 (src, dashboard, replay, tests, docs 등)
 - README 작성

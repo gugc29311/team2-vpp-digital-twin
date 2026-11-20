@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 VPP(Vat Photopolymerization) 공정 SimPy 시뮬레이션. ㈜링크솔루션 연계 캡스톤디자인.
-현재 버전 **v0.2.0** (변경 내역: [CHANGELOG.md](CHANGELOG.md)). 모든 공정 값은 **가정값**(기업 인터뷰 확인 전).
+현재 버전 **v0.3.0** (변경 내역: [CHANGELOG.md](CHANGELOG.md)). 모든 공정 값은 **가정값**(기업 인터뷰 확인 전).
 
 ## 실행 (반드시 프로젝트 최상위 폴더에서)
 
@@ -19,7 +19,8 @@ python main.py --quiet --trace O001             # 주문 1건 전체 이벤트 �
 python -m src.analysis.capacity                 # 프린터 유효 처리용량 재측정 (설비·캘린더·고장 설정 변경 시)
 python -m src.experiments.queue_limits          # 큐·버퍼 상한 민감도 분석 -> outputs/queue_limits.csv
 python -m streamlit run dashboard/app.py        # 대시보드 (http://localhost:8501)
-python -m pytest                                # 로직 테스트 (298개, 1~2분)
+python -m streamlit run dashboard/mes_app.py --theme.base dark   # MES 콘솔 (bat 실행 시 http://localhost:8600)
+python -m pytest                                # 로직 테스트 (309개, 1~2분)
 python -m pytest -m slow                        # 가정값 회귀 테스트 (약 30초~1분)
 ```
 
@@ -27,7 +28,8 @@ python -m pytest -m slow                        # 가정값 회귀 테스트 (�
   [docs/verify_claims.md](docs/verify_claims.md) (분석 해석을 원인을 바꾸는 실험 · 시드 5개로 검증, `python -m tools.verify_claims`).
 - 변경사항 정리: [docs/변경사항_2026-11-02_03.md](docs/변경사항_2026-11-02_03.md) (3D·큐 상한·영어화),
   [docs/변경사항_2026-11-04.md](docs/변경사항_2026-11-04.md) (작업자 유연화, 원본 대비 [.diff](docs/변경사항_2026-11-04.diff)),
-  [docs/변경사항_2026-11-05.md](docs/변경사항_2026-11-05.md) (3D 작업자 사람 모양, 11-04 대비 [.diff](docs/변경사항_2026-11-05.diff)).
+  [docs/변경사항_2026-11-05.md](docs/변경사항_2026-11-05.md) (3D 작업자 사람 모양, 11-04 대비 [.diff](docs/변경사항_2026-11-05.diff)),
+  [docs/MES_콘솔_화면_추가_2026-11-20.md](docs/MES_콘솔_화면_추가_2026-11-20.md) (MES 콘솔 화면).
 
 ### 주의
 
@@ -64,12 +66,23 @@ python -m pytest -m slow                        # 가정값 회귀 테스트 (�
   - 화면 배치만 공장 그림을 따름 — 이동 시간은 `config/parameters.py` 의 일자형 복도 배치로 계산
   - SL-1600 · SL-2300 외형 치수는 사진 비율로 추정. 트럭 · 지게차 · 팔레트는 장식 (출하 공정 없음)
 
+### MES 콘솔
+
+`python -m streamlit run dashboard/mes_app.py --theme.base dark` (또는 `run_mes_dashboard.bat`, http://localhost:8600).
+같은 시뮬레이션 결과를 공장 관제 화면 형태로 보여 줌. 기존 대시보드와 별도 화면이고 화면 글자는 모두 영어.
+
+- **Status**: 가운데 3D 공장 + 공정 흐름 · KPI · 설비 상태 · 납기 위험 주문 · 이벤트 피드 (3D 재생 시각과 함께 바뀜)
+- **Orders** / **Schedule** / **Equipment** / **KPIs**: 주문 목록 · 추적, 프린터별 플레이트 간트, 설비 카드, 지표
+- **Run**: 공정 단계별 설정을 바꿔 다시 실행 (`parameters.py` 는 그대로)
+- **Plates**: 플레이트별 부품 배치 그림 (면적 기준 설명용 근사) · 출력시간 계산식
+
 ## 폴더 구조
 
 ```
 config/parameters.py          공장·공정 설정 기본값 (주문별 정보는 넣지 않음)
 data/sample_orders.csv        공정 통과 확인용 주문 10건 (재료 2종, 수량 2개, 긴급 주문 포함)
 main.py                       실행 진입점
+run_mes_dashboard.bat         MES 콘솔 실행 (Windows, 포트 8600)
 src/entities/order.py         Order(주문), Part(부품)
 src/entities/batch.py         Batch(빌드플레이트 1장)
 src/resources/resources.py    설비(대기열 + 설비 객체 풀, 대당 고장·PM·상태 추적)·인력 자원(대기열 + 개인 ID,
@@ -98,6 +111,9 @@ dashboard/replay.py           2D Factory Replay
 dashboard/replay3d.py         3D Factory Replay (Canvas, 외부 라이브러리 없음)
 dashboard/layout.json         3D 공장 배치 · 장비 종류 · 시뮬레이션 설비 연결 (sim_unit) · 사진 영역
 dashboard/assets/photos/      LINK SL 장비 홈페이지 사진
+dashboard/mes_app.py          MES 콘솔 화면 (메뉴 7개)
+dashboard/mes_data.py         MES 화면용 데이터 가공 (공정 흐름 · 주문/플레이트 표 · 판 배치)
+dashboard/mes_console.py      MES 화면 HTML 조각 (현황 콘솔 · 상단 바 · 플레이트 그림)
 tools/verify_claims.py        분석 해석 검증 실험 (시드 5개)
 docs/                         검증 문서 · 변경사항 정리
 tests/                        로직 테스트 (고정 설정) + 회귀 테스트 (가정값, -m slow)

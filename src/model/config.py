@@ -27,12 +27,16 @@ _VALID_RULES = set(RULES)
 #                                분포   = 긴급 부품은 긴급 전용 배치로 모으고 이 대기 한도(T 조건)를 적용
 #   SPARE_BUILD_PLATFORMS · WIP_LIMIT · WASH_BUFFER_PARTS · UV_BUFFER_PARTS : None = 큐·버퍼 상한 없음 (기존)
 #   WORKER_HOME · WORKER_OVERRIDES : 작업자 시작 위치·사람별 속도 (기본 = 기존 고정 배치, 덮어쓰기 없음)
+#   PART_CATALOG           : None = 예전처럼 ORDER_AREA_MM2 · ORDER_HEIGHT_MM 에서 크기 추출 [2026-12-14]
+#   PART_TIME_SIZE_SCALING : None = 부품당 작업시간이 크기와 무관 (예전) [2026-12-14]
+#   PLATE_PART_GAP_MM      : None = 배치는 면적 합만 확인 (예전). 숫자 = 실제 2D 로 놓이는지도 확인 [2026-12-14]
 DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "WIP_LIMIT": None,
             "WASH_BUFFER_PARTS": None, "UV_BUFFER_PARTS": None,
             "WORKER_HOME": {"job_assignment_workers": "Print Room", "post_process_workers": "Post-processing Room",
                             "quality_inspectors": "Inspection Room", "packers": "Packing Room",
                             "printer_operators": "Print Room"},
-            "WORKER_OVERRIDES": {}, "WORKFORCE_MODE": "dedicated"}
+            "WORKER_OVERRIDES": {}, "WORKFORCE_MODE": "dedicated",
+            "PART_CATALOG": None, "PART_TIME_SIZE_SCALING": None, "PLATE_PART_GAP_MM": None}
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
 _STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
 _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
@@ -116,13 +120,14 @@ class SimConfig:
         # (재출력 형상을 새로 추출하는 경우도 면적·높이 분포 사용)
         need = []
         if v["ORDER_SOURCE"] == "random":
-            need += ["ORDER_AREA_MM2", "ORDER_HEIGHT_MM", "ORDER_QUANTITY",
-                     "DUE_DATE_SLACK_NORMAL", "DUE_DATE_SLACK_URGENT"]
-        if v["REWORK_ENABLED"] and not v["REWORK_SAME_GEOMETRY"]:
+            need += ([] if v.get("PART_CATALOG") else ["ORDER_AREA_MM2", "ORDER_HEIGHT_MM"]) + [
+                     "ORDER_QUANTITY", "DUE_DATE_SLACK_NORMAL", "DUE_DATE_SLACK_URGENT"]
+        if v["REWORK_ENABLED"] and not v["REWORK_SAME_GEOMETRY"] and not v.get("PART_CATALOG"):
             need += ["ORDER_AREA_MM2", "ORDER_HEIGHT_MM"]
         for k in dict.fromkeys(need):
             if not (isinstance(v[k], tuple) and v[k] and v[k][0] in _DIST_KINDS):
                 raise ValueError(f"{k}: 분포 정의 필요 (현재 {v[k]!r}) — random 모드/재출력 새 추출에서 사용")
+        self._check_catalog(v)
         if v["ORDER_ARRIVAL_RATE_PER_WEEK"] is None and v["SCENARIO"] not in v["SCENARIO_ARRIVAL_RATES"]:
             raise ValueError(f"SCENARIO '{v['SCENARIO']}' 가 SCENARIO_ARRIVAL_RATES 에 없음")
         missing = [p for p in PROCESSES if p not in v["LOCATIONS"]]
@@ -211,3 +216,39 @@ class SimConfig:
                 raise ValueError(f"WORKER_OVERRIDES['{wid}']['home']: '{o['home']}' 는 ROOM_DOOR_X_M 의 방 이름이 아님")
             if "speed" in o and not (isinstance(o["speed"], (int, float)) and o["speed"] > 0):
                 raise ValueError(f"WORKER_OVERRIDES['{wid}']['speed']: 양수여야 함 (현재 {o['speed']})")
+
+    @staticmethod
+    def _check_catalog(v):
+        """PART_CATALOG · PART_TIME_SIZE_SCALING 형식 검사 [2026-12-14]."""
+        cat = v.get("PART_CATALOG")
+        if cat is not None:
+            if not isinstance(cat, dict) or not cat:
+                raise ValueError("PART_CATALOG 는 None 또는 {부품 종류: {...}} dict")
+            if sum(float(s.get("share", 0)) for s in cat.values()) <= 0:
+                raise ValueError("PART_CATALOG: share 합이 0보다 커야 함")
+            plate = v["BUILD_PLATE_AREA_MM2"]
+            for k, s in cat.items():
+                for need in ("name", "share", "width_mm", "depth_mm", "height_mm"):
+                    if need not in s:
+                        raise ValueError(f"PART_CATALOG.{k}: '{need}' 없음")
+                if float(s["share"]) < 0:
+                    raise ValueError(f"PART_CATALOG.{k}: share 는 0 이상")
+                for d in ("width_mm", "depth_mm", "height_mm"):
+                    if not (isinstance(s[d], tuple) and s[d] and s[d][0] in _DIST_KINDS):
+                        raise ValueError(f"PART_CATALOG.{k}.{d}: 분포 정의 필요 (현재 {s[d]!r})")
+                    _check_dists(f"PART_CATALOG.{k}.{d}", s[d])
+                hi = lambda d: max(x for x in s[d][1:] if not isinstance(x, str))
+                if plate is not None and hi("width_mm") * hi("depth_mm") > plate:
+                    raise ValueError(f"PART_CATALOG.{k}: 가장 큰 부품 바닥 면적이 플레이트 면적 {plate} 보다 큼")
+        g = v.get("PLATE_PART_GAP_MM")
+        if g is not None and float(g) < 0:
+            raise ValueError("PLATE_PART_GAP_MM 는 None 또는 0 이상 [mm]")
+        sc = v.get("PART_TIME_SIZE_SCALING")
+        if sc is not None:
+            if not isinstance(sc, dict) or float(sc.get("ref_area_mm2", 0)) <= 0:
+                raise ValueError("PART_TIME_SIZE_SCALING: ref_area_mm2 (양수) 필요")
+            for key, ex in sc.get("exponent", {}).items():
+                if key not in v:
+                    raise ValueError(f"PART_TIME_SIZE_SCALING.exponent: 알 수 없는 설정 {key}")
+                if float(ex) < 0:
+                    raise ValueError(f"PART_TIME_SIZE_SCALING.exponent.{key}: 0 이상")

@@ -26,6 +26,7 @@ from src.model.simulation import VPPSimulation
 from src.validation.crosscheck import cross_checks
 from src.validation.invariants import check
 from src.validation.locations import order_jumps, worker_jumps
+from conftest import LEGACY_SMALL_PARTS
 
 ZERO = ("const", 0, "h")
 
@@ -33,7 +34,7 @@ ZERO = ("const", 0, "h")
 def _base(weeks=2, **overrides):
     """기본 가정값 + random 모드 N주 (워밍업 없음)."""
     cfg = SimConfig.from_parameters().replace(ORDER_SOURCE="random", WARMUP_TIME=0, SIMULATION_TIME=weeks * 168,
-                                              RANDOM_SEED=7)
+                                              RANDOM_SEED=7, **LEGACY_SMALL_PARTS)   # 경계 비교는 소형 부품 물량 기준 [2026-12-14]
     return cfg.replace(**overrides) if overrides else cfg
 
 

@@ -27,6 +27,19 @@ LOGIC_OVERRIDES = dict(
     TRANSPORT_ENABLED=True, DEFAULT_TRANSPORT_TIME=("const", 0.5, "h"),
     TRANSPORT_MODE="worker", MOVE_TIME_MODE="fixed",           # 기존 방식: 사람 운반 0.5h 고정, 빈손 이동 없음
     DEFAULT_SCHEDULING_RULE="FCFS",
+    # 2026-12-14 에 생긴 설정: 로직 테스트는 예전처럼 크기 배율 없이 고정 시간·CSV 크기로 손계산
+    PART_CATALOG=None, PART_TIME_SIZE_SCALING=None,
+)
+
+
+# 2026-12-14 이전 '소형 부품' 가정값 묶음. 큐 상한·인력 유연화·경계 조건처럼 '부품이 많이 흐르는 바쁜 공장'에서
+# 동작을 확인하는 테스트는 기준값(선반 40개 초과, WIP 100 초과 등)이 이 설정에 맞춰져 있어 이 묶음으로 고정해 돌림.
+# (실제 SLA 크기 설정 자체는 tests/test_part_catalog.py 에서 검사)
+LEGACY_SMALL_PARTS = dict(
+    PART_CATALOG=None, PART_TIME_SIZE_SCALING=None, BUILD_PLATE_AREA_MM2=40_000,
+    SCENARIO_ARRIVAL_RATES={"Normal": 629.7, "High Demand": 723.4, "Stress": 764.5},
+    DUE_DATE_SLACK_NORMAL=("tri", 16, 24, 40, "h"), DUE_DATE_SLACK_URGENT=("tri", 4, 8, 16, "h"),
+    PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK=106.4,
 )
 
 

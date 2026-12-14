@@ -20,6 +20,7 @@ from collections import Counter
 
 from src.analysis.event_schema import route_parts
 from src.analysis.kpi import kpis, measure_start
+from src.model.order_source import size_factor
 from src.resources.resources import role_of, worker_speed
 from src.utils.random_utils import mean, std
 from src.validation.invariants import check
@@ -251,7 +252,10 @@ def cross_checks(res):
             observed = sum(1 for u in units for k, s, e in u.log if k == "fail")
             rows.append(_count(f"{label} 고장 횟수 (가동시간/MTBF)", expected, observed, "회"))
 
-    # 4. 사람 작업시간 평균 (근무시간)
+    # 4. 사람 작업시간 평균 (근무시간). 부품당 작업이 크기 배율(PART_TIME_SIZE_SCALING)을 쓰면
+    #    관측 시간을 그 부품의 배율로 나눠 '배율 1 기준 시간'으로 바꾼 뒤 설정 분포 평균과 비교 [2026-12-14]
+    key_of = {name: key for name, key, _ in TASK_TIMES}
+    part_area = {p.part_id: p.area_mm2 for b in res.batches for p in b.parts}
     starts = {}
     dur = {name: [] for name, _, _ in TASK_TIMES}
     trans = []
@@ -264,6 +268,8 @@ def cross_checks(res):
             starts[key] = e.sim_time
         elif e.event.endswith("_END") and key in starts:
             d = cal.work_hours(starts.pop(key), e.sim_time)
+            if base in dur:
+                d /= size_factor(cfg, key_of[base], part_area.get(e.entity_id))
             (trans if base.startswith("TRANSPORT_") else dur[base]).append(d)
     for name, key, label in TASK_TIMES:
         rows.append(_mean_time(label, getattr(cfg, key), dur[name]))

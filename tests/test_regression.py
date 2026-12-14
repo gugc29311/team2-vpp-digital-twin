@@ -13,16 +13,19 @@ from src.model.config import SimConfig
 from src.model.simulation import VPPSimulation
 
 # KPI: (하한, 상한) — Normal, seed=42 단일 run
+# 2026-12-14: 부품을 실제 SLA 크기(PART_CATALOG)로 바꾸고 λ 를 '병목(후가공 작업자) 가동률 80%' 기준으로 재설정.
+#   seed 42: 프린터 ρ 0.452 · JA 0.024 · 후가공 0.783 · 검사 0.148 · 배치 4.13개 · 출력 8.76h · 리드타임 27.7 근무h
+#   30회 반복 평균: 후가공 0.801 · 프린터 ρ 0.462 · 리드타임 28.4 근무h (docs/VPP_가정값_변경_2026-12-14.md)
+#   예전 범위 (소형 부품, 프린터 ρ 80% 기준): printer_rho 0.77~0.83 · JA 0.55~0.61 · 후가공 0.44~0.49 · 검사 0.53~0.59
+#   · 배치 28.0~29.0개 · 출력 3.65~3.75h · 리드타임 8.3~9.4 근무h · 재출력 0.03~0.05
 EXPECTED_NORMAL = {
-    "printer_rho": (0.77, 0.83),
-    "util_job_assignment_workers": (0.55, 0.61),
-    # 2026-10-07: 이동을 '거리 ÷ 속도 + AMR 운반'으로 바꾸며 운반 1회가 평균 2.3분 -> 수십 초로 줄어 46% 대로 낮아짐
-    #             (기존 Tri(1,2,4)분 사람 운반 기준 범위는 0.48~0.53). seed 42: AMR 0.463 / 사람 운반 0.455
-    "util_post_process_workers": (0.44, 0.49),
-    "util_quality_inspectors": (0.53, 0.59),
-    "mean_batch_size": (28.0, 29.0),
-    "mean_build_time_h": (3.65, 3.75),
-    "lead_work_h_mean": (8.3, 9.4),
+    "printer_rho": (0.42, 0.49),
+    "util_job_assignment_workers": (0.015, 0.035),
+    "util_post_process_workers": (0.76, 0.83),
+    "util_quality_inspectors": (0.12, 0.17),
+    "mean_batch_size": (3.8, 4.5),
+    "mean_build_time_h": (8.3, 9.2),
+    "lead_work_h_mean": (24.0, 32.0),
     "rework_share_printed": (0.03, 0.05),
 }
 

@@ -69,6 +69,8 @@ class Order:
     priority: str = "NORMAL"
     area_mm2: Optional[float] = None       # 부품 1개 바닥 면적 (면적 기준 배치에 필요)
     height_mm: Optional[float] = None      # 부품 1개 높이 (height 출력시간 모드에 필요)
+    width_mm: Optional[float] = None       # 부품 바닥 가로·세로 [mm] (PART_CATALOG 주문만. area = 가로 x 세로,
+    depth_mm: Optional[float] = None       #   모델 계산은 area 만 쓰고 가로·세로는 플레이트 배치 그림용) [2026-12-14]
     required_process: Optional[Tuple[str, ...]] = None   # 필요한 후공정. None = 전체 (POST_PROCESSES)
 
     # 시뮬레이션 중 채워지는 상태
@@ -93,7 +95,7 @@ class Order:
             raise ValueError(f"{self.order_id}: arrival_time 은 0 이상")
         if self.due_date < self.arrival_time:
             raise ValueError(f"{self.order_id}: due_date({self.due_date}) < arrival_time({self.arrival_time})")
-        for name in ("area_mm2", "height_mm"):
+        for name in ("area_mm2", "height_mm", "width_mm", "depth_mm"):
             v = getattr(self, name)
             if v is not None and v <= 0:
                 raise ValueError(f"{self.order_id}: {name} 는 양수")

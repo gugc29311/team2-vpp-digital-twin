@@ -45,10 +45,12 @@ from src.analysis.event_schema import (TRANSPORT_ROUTES, VIRTUAL_LOCATION, order
 from src.entities.batch import Batch
 from src.entities.order import make_parts
 from src.model.config import SimConfig
-from src.model.order_source import check_orders_for_config, estimate_build_time, load_orders, random_order
+from src.model.order_source import (check_orders_for_config, estimate_build_time, load_orders, random_order,
+                                     sample_part_geometry, size_factor)
 from src.resources.resources import FactoryResources, worker_home, worker_speed
 from src.scheduler import dispatch
 from src.utils.calendar import make_calendar
+from src.utils.packing import fits as plate_fits
 from src.utils.random_utils import make_streams, sample
 
 DOOR = ":door"          # 위치 표기 "방:door" = 그 방 문 앞 (복도)
@@ -162,6 +164,13 @@ class VPPSimulation:
     def _t(self, spec, stream="process"):
         """분포에서 시간(hour) 추출."""
         return sample(spec, self.rng[stream])
+
+    def _pt(self, key, p):
+        """
+        부품당 작업시간 = 분포에서 뽑은 값 x 부품 크기 배율 (PART_TIME_SIZE_SCALING) [2026-12-14].
+        난수는 _t 와 똑같이 1개만 씀 (배율은 곱하기만). 설정이 None 이면 배율 1 -> 예전과 같음.
+        """
+        return self._t(getattr(self.cfg, key)) * size_factor(self.cfg, key, p.area_mm2)
 
     def _log(self, t, entity_type, entity_id, event, resource="", detail="", ref=None, process=None):
         """
@@ -589,7 +598,17 @@ class VPPSimulation:
             return True
         if c.BUILD_PLATE_AREA_MM2 is not None and b.total_area + part.area_mm2 > c.BUILD_PLATE_AREA_MM2:
             return True
+        if c.PLATE_PART_GAP_MM is not None and c.BUILD_PLATE_AREA_MM2 is not None:   # [2026-12-14] 실제로 놓이는지
+            dims = [self._footprint(p) for p in b.parts + [part]]
+            if all(dims) and not plate_fits(dims, math.sqrt(c.BUILD_PLATE_AREA_MM2), c.PLATE_PART_GAP_MM):
+                return True
         return False
+
+    @staticmethod
+    def _footprint(p):
+        """부품 바닥 (가로, 세로) — 카탈로그 주문만 있음 (없으면 None -> 면적 조건만 적용)."""
+        w, d = getattr(p.order, "width_mm", None), getattr(p.order, "depth_mm", None)
+        return (w, d) if w and d else None
 
     def _full_trigger(self, b):
         c = self.cfg
@@ -717,7 +736,7 @@ class VPPSimulation:
 
         # ---- 세척기 앞 선반 자리 확보 (상한이 있을 때) -> ① 이동 + Part Removal (한 번의 점유) -> 플랫폼 비워짐
         yield from self._reserve("wash", b, len(good))
-        removal = self._t(c.PART_REMOVAL_TIME) + sum(self._t(c.PART_REMOVAL_TIME_PER_PART) for _ in good)
+        removal = self._t(c.PART_REMOVAL_TIME) + sum(self._pt("PART_REMOVAL_TIME_PER_PART", p) for p in good)
         yield from self._transport("post_process_workers", "BATCH", b.batch_id, "1_PRINT_TO_REMOVAL", good,
                                    then=[("PART_REMOVAL", removal)])
         if self.platforms is not None:
@@ -739,11 +758,11 @@ class VPPSimulation:
         for p in good:
             if p.order.needs("Support Removal"):
                 yield from self._work("post_process_workers",
-                                      [("SUPPORT_REMOVAL", self._t(c.SUPPORT_REMOVAL_TIME))], "PART", p.part_id, p)
+                                      [("SUPPORT_REMOVAL", self._pt("SUPPORT_REMOVAL_TIME", p))], "PART", p.part_id, p)
         for p in good:
             if p.order.needs("Surface Treatment"):
                 yield from self._work("post_process_workers",
-                                      [("SURFACE_TREATMENT", self._t(c.SURFACE_TREATMENT_TIME))], "PART", p.part_id, p)
+                                      [("SURFACE_TREATMENT", self._pt("SURFACE_TREATMENT_TIME", p))], "PART", p.part_id, p)
 
         # ---- ⑤ 이동 + Inspection -> ⑥ 이동(합격품, 검사실 -> 포장실) + Packaging
         yield from self._transport("quality_inspectors", "BATCH", b.batch_id, "5_TO_INSPECTION", good)
@@ -879,7 +898,7 @@ class VPPSimulation:
                 wait_rec[2], wait = start, start - t_req
             self._log(start, "PART", p.part_id, "INSPECTION_START", who,
                       f"wait={wait:.2f}h" if wait > 1e-9 else "", p)
-            d = self._t(c.INSPECTION_TIME)
+            d = self._pt("INSPECTION_TIME", p)
             yield from self.cal.delay(env, d)
             defect = c.INSPECTION_FAILURE_RATE > 0 and self.rng["quality"].random() < c.INSPECTION_FAILURE_RATE
             self._log(env.now, "PART", p.part_id, "INSPECTION_END", who, "FAIL" if defect else "PASS", p)
@@ -892,7 +911,7 @@ class VPPSimulation:
         return not defect
 
     def _pack(self, p, role="packers"):
-        yield from self._work(role, [("PACKAGING", self._t(self.cfg.PACKAGING_TIME))], "PART", p.part_id, p)
+        yield from self._work(role, [("PACKAGING", self._pt("PACKAGING_TIME", p))], "PART", p.part_id, p)
         self._part_done(p)
 
     # =====================================================
@@ -909,6 +928,9 @@ class VPPSimulation:
             p.order.reworks += 1
             if self.cfg.REWORK_SAME_GEOMETRY:
                 area, height = p.area_mm2, p.height_mm
+            elif self.cfg.PART_CATALOG and p.order.product_id in self.cfg.PART_CATALOG:   # 같은 종류에서 새로 추출
+                w, d, height = sample_part_geometry(self.cfg, p.order.product_id, self.rng["rework"])
+                area = w * d
             else:
                 area = sample(self.cfg.ORDER_AREA_MM2, self.rng["rework"])
                 height = sample(self.cfg.ORDER_HEIGHT_MM, self.rng["rework"])

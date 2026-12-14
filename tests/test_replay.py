@@ -10,12 +10,13 @@ from dashboard.replay3d import build_payload
 from src.logger.state import state_at
 from src.model.config import SimConfig
 from src.model.simulation import VPPSimulation
+from conftest import LEGACY_SMALL_PARTS
 
 
 @pytest.fixture(scope="module")
 def res():
     cfg = SimConfig.from_parameters().replace(ORDER_SOURCE="random", WARMUP_TIME=0, SIMULATION_TIME=2 * 168,
-                                              RANDOM_SEED=42)
+                                              RANDOM_SEED=42, **LEGACY_SMALL_PARTS)   # 표본 시각에 가동 설비가 있도록 [2026-12-14]
     return VPPSimulation(cfg).run()
 
 

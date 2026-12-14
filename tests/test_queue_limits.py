@@ -12,8 +12,10 @@ from src.analysis.kpi import kpis
 from src.model.config import SimConfig
 from src.model.simulation import VPPSimulation
 from src.validation import invariants
+from conftest import LEGACY_SMALL_PARTS
 
-BASE = dict(ORDER_SOURCE="random", WARMUP_TIME=0, SIMULATION_TIME=168, RANDOM_SEED=42, INSPECTION_FAILURE_RATE=0.0)
+BASE = dict(ORDER_SOURCE="random", WARMUP_TIME=0, SIMULATION_TIME=168, RANDOM_SEED=42, INSPECTION_FAILURE_RATE=0.0,
+            **LEGACY_SMALL_PARTS)   # 상한 기준값(선반 40개 등)이 소형 부품 물량 기준 [2026-12-14]
 _cache = {}
 
 

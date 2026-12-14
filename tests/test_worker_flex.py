@@ -13,9 +13,11 @@ from src.model.config import SimConfig
 from src.model.simulation import VPPSimulation
 from src.validation.crosscheck import cross_checks
 from src.validation.locations import worker_jumps, worker_tasks
+from conftest import LEGACY_SMALL_PARTS
 
 # 1주 · 기본 가정값 (거리 기반 이동 · AMR 운반) — 사람 이동이 실제로 많이 일어나는 설정
-BASE = dict(ORDER_SOURCE="random", RANDOM_SEED=42, WARMUP_TIME=0, SIMULATION_TIME=168)
+BASE = dict(ORDER_SOURCE="random", RANDOM_SEED=42, WARMUP_TIME=0, SIMULATION_TIME=168,
+            **LEGACY_SMALL_PARTS)   # 지원 횟수 기준(100회 초과 등)이 소형 부품 물량 기준 [2026-12-14]
 
 
 def _run(**over):

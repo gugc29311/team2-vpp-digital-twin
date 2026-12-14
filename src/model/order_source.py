@@ -3,7 +3,9 @@
 주문 입력.
 
   load_orders(path)   : CSV -> Order 리스트 (검증 모드). 엑셀 저장 CSV(BOM) 도 읽도록 utf-8-sig 사용.
-  random_order(...)   : 확률적 주문 1건 생성 (random 모드). 분포는 parameters.py 의 ORDER_* 사용.
+  random_order(...)   : 확률적 주문 1건 생성 (random 모드). 부품 크기는 PART_CATALOG (부품 종류별 크기) 에서,
+                        PART_CATALOG 가 None 이면 예전처럼 ORDER_AREA_MM2 · ORDER_HEIGHT_MM 에서 뽑음.
+  sample_part_geometry(...) : 카탈로그 부품 종류 1개의 (가로, 세로, 높이) 추출 [2026-12-14]
 
 CSV 필수 열: order_id, product_id, arrival_time, quantity, material, due_date, priority
 CSV 선택 열: area_mm2, height_mm  (면적 기준 배치 / height 출력시간 모드에서는 필수)
@@ -84,14 +86,54 @@ def check_orders_for_config(orders, cfg):
             raise ValueError(f"{o.order_id}: 부품 면적 {o.area_mm2} > 플레이트 면적 {cfg.BUILD_PLATE_AREA_MM2}")
 
 
+def size_factor(cfg, key, area_mm2):
+    """
+    부품당 작업시간 배율 [2026-12-14] = (부품 바닥 면적 / 기준 면적) ^ 지수.
+      PART_TIME_SIZE_SCALING = {"ref_area_mm2": 기준 면적, "exponent": {설정 키: 지수}}
+      지수 1   = 시간이 면적에 비례 (서포트 제거·표면처리: 손으로 다듬는 표면이 넓어짐)
+      지수 0.5 = 시간이 길이에 비례 (검사·포장·탈거: 재는 곳·포장 둘레·떼어 내는 길이)
+    설정이 None 이거나 키가 없거나 면적을 모르면 1 (예전과 같음).
+    """
+    sc = cfg.PART_TIME_SIZE_SCALING
+    if not sc or area_mm2 is None:
+        return 1.0
+    k = sc.get("exponent", {}).get(key)
+    if k is None:
+        return 1.0
+    return (float(area_mm2) / float(sc["ref_area_mm2"])) ** float(k)
+
+
+def pick_part_type(cfg, rng):
+    """PART_CATALOG 에서 부품 종류 1개 (share 비율대로). 난수 1개 사용."""
+    keys = list(cfg.PART_CATALOG)
+    shares = [float(cfg.PART_CATALOG[k]["share"]) for k in keys]
+    total = sum(shares)
+    return keys[int(rng.choice(len(keys), p=[s / total for s in shares]))]
+
+
+def sample_part_geometry(cfg, ptype, rng):
+    """카탈로그 부품 종류 ptype 의 (가로, 세로, 높이) [mm]. 난수 순서: 가로 -> 세로 -> 높이."""
+    spec = cfg.PART_CATALOG[ptype]
+    return sample(spec["width_mm"], rng), sample(spec["depth_mm"], rng), sample(spec["height_mm"], rng)
+
+
 def random_order(idx, now, cfg, rng, cal):
     """
     random 모드 주문 1건.
-    난수 소비 순서: 면적 -> 높이 -> 재료 -> 긴급 여부 -> 납기 여유 -> 수량 (순서를 바꾸면 결과 재현이 깨짐)
+    난수 소비 순서 (순서를 바꾸면 결과 재현이 깨짐):
+      PART_CATALOG 있음 : 부품 종류 -> 가로 -> 세로 -> 높이 -> 재료 -> 긴급 여부 -> 납기 여유 -> 수량  [2026-12-14]
+      PART_CATALOG None : 면적 -> 높이 -> 재료 -> 긴급 여부 -> 납기 여유 -> 수량 (예전 방식)
     납기 = 도착 후 '근무시간' slack 이 지난 시각 [공통7: 근무일 기준]
     """
-    area = sample(cfg.ORDER_AREA_MM2, rng)
-    height = sample(cfg.ORDER_HEIGHT_MM, rng)
+    width = depth = None
+    product = "RANDOM"
+    if cfg.PART_CATALOG:
+        product = pick_part_type(cfg, rng)
+        width, depth, height = sample_part_geometry(cfg, product, rng)
+        area = width * depth
+    else:
+        area = sample(cfg.ORDER_AREA_MM2, rng)
+        height = sample(cfg.ORDER_HEIGHT_MM, rng)
     mats = list(cfg.ORDER_MATERIALS)
     if len(mats) == 1:
         material = mats[0]
@@ -102,7 +144,7 @@ def random_order(idx, now, cfg, rng, cal):
     slack = sample(cfg.DUE_DATE_SLACK_URGENT if urgent else cfg.DUE_DATE_SLACK_NORMAL, rng)
     qty = max(1, int(round(sample(cfg.ORDER_QUANTITY, rng))))
     return Order(
-        order_id=f"R{idx:06d}", product_id="RANDOM", arrival_time=now, quantity=qty, material=material,
+        order_id=f"R{idx:06d}", product_id=product, arrival_time=now, quantity=qty, material=material,
         due_date=cal.add_work_hours(now, slack), priority="URGENT" if urgent else "NORMAL",
-        area_mm2=area, height_mm=height,
+        area_mm2=area, height_mm=height, width_mm=width, depth_mm=depth,
     )

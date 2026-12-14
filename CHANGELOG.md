@@ -1,124 +1,160 @@
 # Changelog
 
-## v0.2.0 - 2026.11.19
+## Unreleased - 2026.12.14 (실제 SLA 주문 크기 + MES 화면 기능 4개)
+
+자세한 내용: `docs/VPP_가정값_변경_2026-12-14.md`, `docs/MES_콘솔_화면_추가_2026-11-20.md`
+
+### Changed (가정값)
+- 부품 크기: 소형 부품 U(400,1600) mm² → 링크솔루션 SLA 주문 유형 카탈로그 6종 (`PART_CATALOG`)
+- 플레이트: 200×200 → 600×600 mm (시뮬레이션 프린터 = LINK SL-600)
+- 납기 여유 ×2: 일반 Tri(4,6,10) · 긴급 Tri(1,2,4) 근무일 (링크솔루션 SLA 제작기간 4~10일)
+- λ: Normal/High/Stress = 27.1/31.2/33.1 건/주 — 기준을 프린터 부하율 → bottleneck(후가공 작업자) 부하율 80/92/97% 로
+- 프린터 유효용량 106.4 → 128.6 h/주 (재측정)
 
 ### Added
-- 큐 · 버퍼 상한 4종 (`config/parameters.py`, 기본값 `None` = 제한 없음): 예비 빌드 플랫폼 `SPARE_BUILD_PLATFORMS`,
-  공장 투입 주문 수 `WIP_LIMIT` (CONWIP), 세척기 · UV기 앞 선반 `WASH_BUFFER_PARTS` · `UV_BUFFER_PARTS`.
-  빈 플랫폼이 없으면 프린터 **Blocked** (새 장비 상태). 관련 KPI · 교차 검증 추가
-- 프리셋 **With Limits**: Normal + 추천 상한 (예비 플랫폼 1 · WIP 225 · 선반 40 · 45부품, 가정값).
-  추천값 근거는 민감도 분석 `python -m src.experiments.queue_limits`
-- 작업자 설정 (`WORKER_HOME`, `WORKER_OVERRIDES`): 사람별 시작 위치 · 속도 배율 · 할 수 있는 일
-- 배치 방식 `WORKFORCE_MODE`: `dedicated` (기본, 주 역할만) / `cross` (한가하면 다른 역할 지원) / `pooled` (역할 없이 가장 가까운 사람)
-- 대시보드
-  - 사이드바 Workers 명단 표 · Queue / buffer limits 입력
-  - 화면 글자 전부 영어 (`dashboard/i18n.py`)
-  - WIP 계산 설명 상자, 개발자 모드 그래프 아래 설명
-  - Trends 탭 Sudden changes: 근무일 사이 급변 지점 표시 + 그날 이벤트 로그 바로 보기
-- 3D Factory Replay
-  - LINK SL-600 / SL-1600 / SL-2300 모형, 앞면에 홈페이지 사진 (`dashboard/assets/photos/`), 상태는 LED 색으로 표시
-  - 링크솔루션 공장 그림 배치 (`dashboard/layout.json`), 작업자를 사람 모양으로
-- 테스트: `test_queue_limits.py`, `test_worker_flex.py`, `test_dashboard_english.py`, `test_layout3d.py`, `test_sudden_changes.py`
-  (전체 298개 통과)
+- `PART_TIME_SIZE_SCALING`: 부품당 작업시간 크기 배율 (서포트·표면처리 ∝ 면적, 검사·포장·탈거 ∝ 길이)
+- `PLATE_PART_GAP_MM`: 배치에 부품을 더할 때 판 위에 실제로 놓이는지 2D 확인 (`src/utils/packing.py`)
+- 새 설정 3개는 None 이면 예전과 결과가 똑같음 (CSV 실행 이벤트 로그 동일 확인)
+- `tests/test_part_catalog.py`, MES 화면 실행 기록 · 작업자 필요 · 단계별 대기 · 2D 평면도
+
+### Tests
+- 로직 테스트(`LOGIC_OVERRIDES`)에 새 설정 끔, 바쁜 공장 기준 테스트는 `LEGACY_SMALL_PARTS` 로 고정, 회귀 범위 갱신
+
+## Unreleased - 2026.11.18 (교수님 피드백 8: 그래프 급변 -> 로그 확인)
+
+### Added
+- 대시보드 개발자 화면 Time trend 탭 **Sudden changes -> check the event log**: 근무일 사이에 크게 바뀐 지점(처리량·WIP·프린터 가동률·프린터/세척/UV 대기열)을
+  자동으로 표시하고, 그날 로그에서 볼 단서(근무시간 · 고장/정비/Blocked 시간 · 도착 주문 수 · 시작한 배치 수)를 한 줄로 보여줌.
+  날짜를 고르면 그날 이벤트 로그(설비·배치·주문 등 종류별)를 바로 열 수 있음 (`dashboard/data.py` `sudden_changes`, `log_window`)
+- 기준: 변화량과 변화율이 둘 다 기준(처리량 20건 & 30%, WIP 15 & 25% …)을 넘을 때. Day 1 -> 2(빈 공장 시작)와 주말은 제외(월요일은 금요일과 비교).
+  원인을 단정하지 않고 '먼저 확인할 곳'만 알려줌
+- 테스트 `tests/test_sudden_changes.py` (근무일만·실제 급변만·고장 단서·영어 표기·로그 구간)
+
+## Unreleased - 2026.11.18 (교수님 피드백 1: 큐 상한 프리셋)
+
+### Added
+- 프리셋 **With Limits** (`src/experiments/scenarios.py`): Normal + 추천 상한 (예비 플랫폼 1 · WIP 225 · 세척기 선반 40 · UV기 선반 45, 모두 가정값).
+  `python main.py --preset "With Limits"`, 대시보드 Scenario 에서 선택하면 Queue / buffer limits 가 처음부터 켜짐 (`data.scenario_limits`)
+- `parameters.py` 기본값은 그대로 **제한 없음(None)** -> 검증된 기준 결과·회귀 테스트·문서 숫자 변경 없음. 인터뷰로 값이 확정되면 기본값으로 올릴 예정
+- 테스트 `test_with_limits_preset_*` (추천값 연결, 기준 기본값 유지, 불변식 통과)
+
+## Unreleased - 2026.11.18 (교수님 피드백 2: 3D 프린터에 회사 홈페이지 사진 입히기)
 
 ### Changed
-- `simulation.py`: 작업자 확보 · 반납을 `_acquire` / `_release` 로 정리
-- 기본값으로 실행하면 결과는 v0.1.2 와 같음 (이벤트 로그까지 동일)
-- `requirements.txt`: `pillow` 추가 (3D 사진 입히기에 사용, 원래 streamlit 과 함께 설치됨)
+- 3D Factory Replay: LINK SL-600 / SL-1600 / SL-2300 앞면에 **홈페이지 사진**(`dashboard/assets/photos/*_front.webp`)을 입힘.
+  `layout.json` 장비 종류의 `"texture": {"file", "crop": [x0, y0, x1, y1]}` (사진 안 장비 영역, px) -> 잘라 줄인 JPEG 로 화면에 포함.
+  사진·Pillow 가 없거나 `texture` 가 없으면 예전처럼 도형만 (`dashboard/replay3d.py` `_texture_uri`, `Model.photo`, `drawTex`)
+- 사진 위에도 상태 표시는 유지: LED 띠 색(상태), Running 이면 창에 주황빛. 모델 미포함(반투명) 장비도 사진이 반투명으로 보임
+- 화면만 바뀜 — 시뮬레이션 결과는 같음. 테스트 289개 통과 (`test_sla_models_carry_site_photo_textures` 추가)
 
-### Removed
-- v0.1.2 이전 작업본을 기준으로 해서 v0.1.2 의 일부 변경이 빠짐 (결과 영향 없음, 다음 버전에서 복구 예정):
-  `main.py` `--out` 경로 처리, 3D Replay `st.iframe`, `test_replay.py` 테스트 2개, `__version__` 0.1.2
+## Unreleased - 2026.11.05 (3D 작업자 모양)
 
-### Notes
-- 3D 공장 배치는 화면만 바뀜. 이동 시간은 기존 일자형 복도 배치로 계산
-- SL-1600 · SL-2300 외형 치수는 사진 비율로 추정
-- 대시보드 · 큐 상한 실험은 워밍업 없이 실행 -> 발표용 숫자는 `python main.py --mode random --reps 30` 결과를 쓸 것
+### Changed
+- 3D Factory Replay: 작업자를 사람 모양으로 (다리·몸통·팔·머리, 키 약 1.7 m). 작업 중 = 청록 상의, 대기 = 회색 상의.
+  실시간 모드에서 걷는 중이면 다리·팔을 흔들고, 운반 중이면 두 팔을 앞으로 뻗어 상자를 듦 (`dashboard/replay3d.py` `drawPerson`)
+- 화면만 바뀜 — 시뮬레이션 결과는 11.04 버전과 같음
 
-## v0.1.2 - 2026.10.08
+## Unreleased - 2026.11.04 (교수님 피드백 7: 작업자 유연화 · 다기능 작업자 · Pooled 배치)
+
+### Added
+- 작업자 수·속도·위치를 고정하지 않음 (`config/parameters.py`, 기본값 = 기존 모델과 이벤트 로그까지 동일)
+  - `WORKER_HOME`: 역할 -> 시작 위치(방). 기존에 `simulation.py` 안에 박혀 있던 `_ROLE_HOME` 을 설정으로 옮김
+  - `WORKER_OVERRIDES`: 사람별 `{"home": 방, "speed": 속도 배율}`. 배율은 걷기(WALK)·운반(HANDOFF·RECEIVE·사람 운반) 모두에 곱함
+    (운반 시간은 누가 맡을지 정해진 뒤 그 사람 속도로 계산). 인원수보다 큰 번호(예: 2명인데 PP3)는 무시
+  - 설정 검사: 없는 방·0 이하 속도·잘못된 ID·모르는 키는 실행 전 오류
+- 대시보드 사이드바 **Workers**: 역할별 인원수, 기본 걷기·운반 속도, 사람별 표(시작 방·속도 배율) -> [Run]
+  - 상단 설정 줄에 작업자 설정 요약, Machines & workers 탭 작업자 표에 시작 방·걷기 속도 열
+- 교차 검증 '작업자 이동시간 = 거리 ÷ 속도' 가 사람별 배율을 반영
+- 테스트 `tests/test_worker_flex.py` (기본값 = 기존 결과, 시작 위치·속도 반영, 순간이동 0건, 잘못된 설정 오류,
+  지원은 자기 대기열이 빌 때만, 지원 중에도 불변식·교차 검증 통과, 인력 부족 시 리드타임 감소)
+
+- **다기능 작업자 (역할 간 지원)**: `WORKER_OVERRIDES[ID]["skills"] = [역할]`
+  - 어떤 역할에 자리가 없어 일이 기다려야 할 때, 그 역할을 지원할 수 있는 다른 역할 사람이 한가하면 대신 맡음
+    (한가함 = 그 사람이 비어 있고 자기 역할 대기열이 비어 있음 -> 자기 일 우선). 비선점: 맡은 일은 끝까지 함
+  - 지원하는 동안 지원자는 자기 역할 자리 1개를 차지 -> 점유(busy)·개인 구간은 자기 역할로 기록
+    (역할 가동률 = 그 역할 사람들의 가동률, '동시 점유 ≤ 용량' 불변식 유지)
+  - 지원 기록 `SimulationResult.help_log` (지원자, 지원한 역할, 시작, 끝)
+  - `simulation.py`: 작업자 확보·반납을 `_acquire` / `_release` 로 묶음 (`_work`, `_inspect` 공통). 지원자가 없으면 기존과 완전히 같음
+  - 대시보드: 사람별 표 **Also helps** 열, Machines & workers 탭에 사람별 지원 횟수·시간, 역할별 'Help between roles' 표
+  - 예) 후공정 2명 + QI1·JA1 이 후공정 지원 (시드 42, 4주): 평균 리드타임 35.5h -> 33.5h, 지원 863건
+
+- **배치 방식 `WORKFORCE_MODE`** (기본 `"dedicated"` = 기존 모델)
+  - `"dedicated"`: 주 역할만 (skills 무시) · `"cross"`: 주 역할 우선 + 한가할 때 지원 (위 다기능 작업자)
+  - `"pooled"`: **역할 소속 없음**. 모든 일이 한 줄(먼저 온 순서)로 기다리고, 그 일을 할 줄 아는 사람(주 기술 + skills) 중
+    비어 있고 가장 가까운 사람이 맡음. 기술 제한은 유지 (검사 기술이 없는 사람은 검사 안 함).
+    주 기술이 0명인 일도 할 줄 아는 사람만 있으면 됨 (설정 검사), 포장 기술 보유자가 있으면 포장 담당으로 처리
+  - 대시보드 사이드바 Workers: 역할별 인원 입력 -> **사람 명단 표** (한 줄 = 한 사람, 줄 추가·삭제 = 인원 변경,
+    주 기술 · 할 수 있는 일 체크 · 속도 배율 · 시작 방) + 배치 방식 선택. 맡을 사람이 없는 일이 있으면 오류 표시·Run 비활성
+  - 결과 표: 사람별 'Other skills' · 'Jobs/Hours outside main skill', 일별 'Tasks done by workers from another main skill'
+  - 비교 (시드 42·7·123 평균, 4주, 모두 전 기술 보유): 7명 Dedicated 33.3h / Cross 32.8h / Pooled 33.1h,
+    5명 34.7h / 34.3h / 34.4h — 현재 가정값에서는 작업자가 병목이 아니라 차이가 작음
+
+### Note
+- 시작 위치는 시뮬레이션 시작 시점 위치. 이후에는 마지막 작업 장소에 머묾 (한가할 때 자기 자리로 돌아가는 동작은 없음)
+- 지원은 한 사람당 여러 역할 가능 (설정 파일). 대시보드 표에서는 1개 역할만 고를 수 있음
+
+## Unreleased - 2026.11.03 (교수님 피드백 반영)
+
+### Added
+- 큐·버퍼 상한 (`config/parameters.py`, 기본값 `None` = 제한 없음 -> 기존 결과·이벤트 로그와 완전히 같음)
+  - `SPARE_BUILD_PLATFORMS`: 출력이 끝난 플랫폼은 탈거가 끝나야 빈 플랫폼. 빈 플랫폼이 없으면 프린터 **Blocked**
+    (장비 상태 7종: Idle / Setup / Running / Waiting / **Blocked** / Down / Maintenance, 이벤트 `BLOCKED_START`)
+  - `WIP_LIMIT` (CONWIP): 투입 자리를 받아야 작업 배정 시작, 완료 시 반납. 대기 주문은 접수 단계(전산)에서 FIFO 대기
+    (`ORDER_RELEASE_QUEUE_ENTER` / `ORDER_RELEASED`, `Order.released_time`)
+  - `WASH_BUFFER_PARTS` / `UV_BUFFER_PARTS`: 세척기·UV기 앞 선반 [부품]. 자리를 먼저 확보해야 탈거·세척 시작
+    (`WASH_BUFFER_FULL` / `UV_BUFFER_FULL`). 선반 꽉 참 -> 탈거 못 함 -> 플랫폼 안 비워짐 -> 프린터 Blocked 로 이어짐
+- KPI: `backlog_mean/max` (투입 대기), `wip_floor_mean/max` (투입~완료), `release_wait_h_mean`,
+  `printer_blocked_h_per_week`, `wash/uv_buffer_full_per_week`, `wash/uv_buffer_wait_h_mean`. `wip_mean` = backlog + floor
+- 교차 검증: 상한을 걸면 '사용 중 플랫폼 ≤ 프린터+예비', '투입 주문 ≤ WIP 상한', '선반 위 부품 ≤ 용량' 행 추가
+- 민감도 분석 `python -m src.experiments.queue_limits` -> `outputs/queue_limits.csv` (상한 값 선택 근거)
+- 대시보드: 화면 글자 전부 영어 (`dashboard/i18n.py` 가 src 의 한글 출력을 번역), WIP 계산 설명,
+  개발자 모드 그래프·표 아래 설명(💡), 사이드바 큐·버퍼 상한 입력, KPI 탭 상한 지표·민감도 표, Blocked 색 (간트·3D LED)
+- 테스트: `tests/test_queue_limits.py` (상한을 넘지 않음 + 상한이 없으면 넘음 + 교착 없음), `tests/test_dashboard_english.py`
+
+## Unreleased - 2026.10.07
 
 ### Added
 - AMR 운반 (`TRANSPORT_MODE = "amr"`, 기본): 보내는 사람이 작업 위치 -> 문 앞 선반 (`HANDOFF_*`), AMR 이 복도만 주행해
   도착 문 앞 선반에 자동 하역 (`TRANSPORT_*`, resource = AMR1/AMR2, 빈 차 이동 `AMR_MOVE`), 받는 사람이 선반 -> 작업 위치
-  (`RECEIVE_*`). 가장 가까운 빈 AMR 출동. `AMR_COUNT=2`, `AMR_SPEED_M_S`, `AMR_TRANSFER_TIME`, `AMR_HOME` (가정값).
+  (`RECEIVE_*`). 가장 가까운 빈 AMR 출동. `AMR_COUNT=2`, `AMR_SPEED_M_S`, `AMR_TRANSFER_TIME`, `AMR_HOME` ⚠️ 가정값.
   `"worker"` = 사람이 직접 운반 (비교 시나리오)
 - 이동시간 = 거리 ÷ 속도 (`MOVE_TIME_MODE = "distance"`, 가정 배치도 `ROOM_DOOR_X_M`·`ROOM_DEPTH_M`, 걷기·짐·AMR 속도,
   선반 놓기/꺼내기 시간). 작업자 **빈손 이동(`WALK`)까지 모두 모델링** -> 작업자 순간이동 0건.
   작업은 그 장소에서 가장 가까운 빈 작업자에게 배정. `"fixed"` = 기존 방식 (로직 테스트용)
-- 이동 ⑥ 검사실 -> 포장실 (`TRANSPORT_6_TO_PACKING`): 배치의 합격품을 포장 담당(없으면 검사원)이 옮긴 뒤 포장.
-  단일 주문 손계산 46.5h -> 47h, 이벤트 39개 -> 41개
-- KPI `util_amrs`, `amr_wait_h_mean`, `amr_trips_per_week`, `unit_table` (설비 대별 가동률·처리 건수·부품·고장·상태 시간),
-  `order_stage_table` + `stage_*_h_mean` (접수 -> 작업 배정 -> 배치 형성 -> 프린터 대기 -> 출력 -> 후공정~포장)
-- 대시보드 화면 2종: 고객용 (요약 지표 · 주문 단계별 시간 · 3D Replay) / 개발자용 (설비·작업자 상세, AMR 표,
-  주문 대기시간 분해, 검증 탭)
-- 3D Replay 실시간 모드 (1초 = 1초, 개발자용): 작업자·AMR·설비 상태를 이벤트 시각 그대로 그림. 문 앞 선반, 운반물·남은 시간 표시,
-  이동 이벤트 없이 방이 바뀌면 순간이동 표시 (`data.replay_tracks`)
-- 검증: `src/validation/crosscheck.py` (설정값 <-> 관측값 교차 검증, 이동 1건마다 시간 = 거리 ÷ 속도),
-  `src/validation/locations.py` (부품·작업자 순간이동)
-- `tools/verify_claims.py` + `docs/verify_claims.md`: 분석 해석 5개를 원인을 바꾸는 실험 · 시드 5개로 검증
-- `docs/VPP_검증_문서.md`: 손계산 비교 · 교차 검증 · 경계 조건 · 위치 연속성 · 해석 검증
+- KPI `util_amrs`, `amr_wait_h_mean`, `amr_trips_per_week`, 대시보드 AMR 표, 3D 실시간 Replay 에 AMR·문 앞 선반 표시
+- 교차 검증: 이동 1건마다 시간 = 거리 ÷ 속도 (작업자·AMR), 선반 놓기 = AMR 운반 = 선반 꺼내기, 작업자 순간이동 0
+- 이동 ⑥ 검사실 → 포장실 (`TRANSPORT_6_TO_PACKING`): 배치의 합격품을 포장 담당(없으면 검사원)이 옮긴 뒤 포장.
+  단일 주문 손계산 46.5h → 47h, 이벤트 39개 → 41개
+- `LOCATIONS`: 주문 접수·배치 구성 = `Virtual` (실물 없음). Replay 에서 방이 아니라 '실물 없음(전산)' 으로 따로 셈
+- 3D Replay 실시간 모드 (1초 = 1초, 개발자용): 작업자·설비 상태를 이벤트 시각 그대로 그림. 이동 ①~⑥ 동안만 복도를 걷고
+  운반물·남은 시간 표시, 이동 이벤트 없이 방이 바뀌면 ⚡ 순간이동 표시 (`data.replay_tracks`)
+- 대시보드 화면 2종: 고객용 (요약 지표 · 주문 단계별 시간 · 3D Replay) / 개발자용 (설비·작업자 상세, 주문 대기시간 분해, 검증 탭)
+- KPI: `unit_table` (설비 대별 가동률·처리 건수·부품·고장·상태 시간), `order_stage_table` + `stage_*_h_mean`
+  (접수 → 작업 배정 → 배치 형성 → 프린터 대기 → 출력 → 후공정~포장, 생산 시작 전 대기 vs 시작 후 납품)
+- 검증: `src/validation/crosscheck.py` (설정값 ↔ 관측값 교차 검증), `src/validation/locations.py` (부품·작업자 순간이동)
 - 기록: `Part.batch`, `Part.batched_time`, `Batch.printer`, `SimulationResult.unit_jobs` (동작·난수 영향 없음)
-- 테스트: `tests/test_boundary.py` (불량 0, 고장 OFF/잦음, 인력 최소/넉넉, 처리시간 극단, 이동 OFF/1h 손계산, 순간이동 검출,
-  교차 검증), `tests/test_replay.py` (Replay 화면 데이터 = `state_at`, 설비 안 부품 = 작업 중, requirements 인코딩)
+- `tests/test_boundary.py`: 불량 0, 고장 OFF/잦음, 인력 최소/넉넉, 처리시간 극단, 이동 OFF/1h 손계산, 순간이동 검출, 교차 검증
+- `docs/VPP_검증_문서.md`: 손계산 비교 · 교차 검증 · 경계 조건 · 위치 연속성 (AI 작성 부분 표시)
 
 ### Changed
-- `LOCATIONS`: 주문 접수·배치 구성 = `Virtual` (실물 없음, v0.1.1 의 `Print Room` 에서 변경). 작업 배정은 `Print Room` 유지.
-  Replay 에서 방이 아니라 '실물 없음(전산)' 으로 따로 셈
 - 회귀 기대 범위 `util_post_process_workers` 0.48~0.53 -> 0.44~0.49 (운반 1회 평균 2.3분 -> 수십 초)
 - 로직 테스트 설정(LOGIC_CFG)은 `TRANSPORT_MODE="worker"`, `MOVE_TIME_MODE="fixed"` 로 기존 손계산 유지
-- `main.py`: 어느 폴더에서 실행해도 프로젝트 최상위 폴더 기준으로 동작 (VS Code ▶ 실행 가능).
-  `--orders`·`--out` 에 준 상대경로는 실행한 위치 기준 (기본 `outputs/` 는 프로젝트 폴더)
-- 교차 검증: 재출력·AMR 운반 3단계를 개수 비교 대신 같은 부품·물건끼리 짝지어 확인, 이동 OFF 면 순간이동은 '참고'
-- 대시보드 3D Replay: 삭제 예고된 `st.components.v1.html` 대신 `st.iframe` (없는 이전 streamlit 에서는 기존 방식)
-- `src/__init__.py` `__version__` 0.1.0 -> 0.1.2 (v0.1.1 에서 갱신 누락)
 
 ### Fixed
 - 세척기·UV기에 적재가 끝난 부품(`LOADING_END` ~ 인출 전)이 '대기(Waiting)'로 분류되던 버그 -> 'Processing'.
-  Replay 방별 작업/대기 수, `state_at`(--at), 이벤트 로그 state 열, `order_summary.csv` current_state 에 반영 (KPI 영향 없음)
+  Replay 방별 작업/대기 수, `state_at`(--at), 이벤트 로그 state 열에 반영 (KPI 영향 없음)
 - 3D 실시간 Replay: 설비 상태 번호표가 두 개(MACHINE_STATES / STATE_COLORS 순서)라 Running <-> Idle 이 뒤바뀌어 보이던 버그.
-  번호표를 MACHINE_STATES 하나로 통일
+  번호표를 MACHINE_STATES 하나로 통일, `tests/test_replay.py` 로 화면 데이터 = `state_at`(--at) 확인
 - Replay: 이동이 끝난 주문(예: ④ 도착 후 서포트 제거 대기)을 복도가 아니라 도착 방에 표시
-- `requirements.txt`: 한글 주석 때문에 한국어 Windows 의 pip 이 `UnicodeDecodeError` 로 설치 실패 -> 주석 영어로,
-  `dashboard/data.py` 가 쓰는 `pandas` 추가
-
-### Notes
-- 같은 시드에서 프린터 부하율 ρ 등 주요 KPI 는 v0.1.1 과 거의 같음. 이동 방식 변경으로 후공정 작업자 가동률이 낮아지고
-  (50.8% -> 46.3%, Normal seed 42) 단일 실행 시간은 약 1.8배 (약 23초 -> 41초)
-- 대시보드 1주 실행 결과는 빈 공장에서 시작하므로 발표용 숫자는 `--reps 30` 결과를 쓸 것
-
-## v0.1.1 - 2026.10.07
-
-### Added
-- Streamlit 대시보드 `dashboard/app.py` [명세서 11절 Dashboard]: `python -m streamlit run dashboard/app.py`
-  - 사이드바: 시나리오(프리셋 포함) · 기간(1~4주, 워밍업 0) · 시드 · 프린터 순서 규칙 -> [실행]. 같은 설정은 캐시 재사용
-  - 탭 5개: KPI 요약 / 시간 추이 / 장비 상태 타임라인 / 2D 공장 Replay / 3D 공장 Replay
-  - 주문 추적: 주문 ID 입력 -> 전체 이벤트 표 [명세서 14절 Level 2]
-- `dashboard/data.py`: 대시보드용 실행 · 표 가공, Replay 시각별 상태 재구성 `replay_states` (`state_at` 을 방 단위로 묶음),
-  화면용 방 배치 `ROOM_LAYOUT` # 임의 배치
-- 2D 공장 Replay `dashboard/replay.py` [명세서 13절]: Event Log -> State Reconstruction -> plotly 애니메이션.
-  설비(상태 6종 색) · 작업자(작업 중/대기) · 방별 주문 수(작업 · 대기) · 설비 대기열, 마우스 올리면 공정별 주문 수 · 주문 ID
-- 3D 공장 Replay `dashboard/replay3d.py` [명세서 13절]: 2D Replay 와 같은 시각별 상태를 3D 로 재생.
-  설비 상자(상태 6종 색, 가동 중 초록 불 · 고장 빨간 불) · 작업자(방 이동은 복도 경유) · 주문 상자(작업 중/대기) · 방별 주문 수와 대기열.
-  Play / Pause / ×1 ×2 ×5 ×10 / 타임라인 슬라이더, 드래그 회전 · 휠 확대 · 오른쪽 드래그 이동 · 시점 버튼(기본 / 위에서 / 자동 회전),
-  마우스 올리면 상태 표시. 외부 3D 라이브러리 없이 Canvas 로 그림 (오프라인 동작, 추가 패키지 없음)
-- requirements: `streamlit>=1.50`, `plotly>=5.18`
+- 대시보드 `3D 공장 Replay` 탭 (`dashboard/replay3d.py`) [명세서 13절]: 2D Replay 와 같은 시각별 상태를 3D 로 재생.
+  설비 상자(상태 6종 색) · 작업자(방 이동은 복도 경유) · 주문 상자(작업 중/대기) · 방별 주문 수와 대기열.
+  Play / Pause / ×1 ×2 ×5 ×10 / 타임라인 슬라이더, 드래그 회전 · 휠 확대 · 시점 버튼, 마우스 올리면 상태 표시.
+  외부 3D 라이브러리 없이 Canvas 로 그림 (오프라인 동작)
 
 ### Changed
-- 2D · 3D Replay: 날짜 선택 없이 시뮬레이션 전체 기간(Day 1 09:00 ~ 종료)을 연속 재생.
-  슬라이더에 날짜 눈금 `D1(월)`, `D2(화)` …, 시간 간격 15/30/60/120분(기본 1주 = 30분, 2주 이상 = 60분),
-  프레임 1000개 초과 시 경고, 2D 재생 속도에 "매우 빠르게" 추가
+- 2D·3D Replay: 날짜 선택 없이 시뮬레이션 전체 기간을 연속 재생 (슬라이더에 날짜 눈금 `D1(월)` …)
 - 주문은 온라인 접수 -> `Order Desk` 방 제거. `LOCATIONS` 의 Order Reception · Job Assignment · Batch Formation 을
   `Print Room` 으로 변경 (KPI 영향 없음, 이벤트 로그 location 열만 변경)
-- Replay 방 배치: 윗줄을 "프린터실 (작업 배정·출력)" · 후공정실 2개로 재배치, 작업 배정 작업자(JA)는 프린터실에 표시
-
-### Documentation
-- README: 대시보드 실행 명령, `## 대시보드` 섹션(탭 구성 · Replay 사용법 · 3D 조작법), `dashboard/` 폴더 구조,
-  이벤트 로그 location 설명(주문 데스크 없음), 공정 흐름에 온라인 접수 표기
-
-### Notes
-- 대시보드 · Replay 는 화면 코드만 추가 · 변경. 시뮬레이션 로직 · 가정값 · KPI 계산은 변경 없음
-- 3D Replay 는 테스트용 상태 데이터로 브라우저 동작(재생 · 회전 · 시점 전환 · 툴팁) 확인. 실제 시뮬레이션 결과로 화면 확인 필요
-- `outputs/event_log.csv` 는 이전 실행 결과라 location 열에 `Order Desk` 가 남아 있음 -> 다시 실행하면 갱신
 
 ## v0.1.0 - 2026.10.01
 

@@ -38,22 +38,54 @@ REPLICATION_ROOT_SEED = 20260927     # 반복별 시드 생성용 루트
 ORDER_SOURCE = "csv"                 # "csv" = data 파일 재생 (공정 통과 확인용) | "random" = 확률적 생성 (실험용)
 ORDER_CSV_PATH = "data/sample_orders.csv"
 
-# 시나리오별 주문 도착률 λ [건/주, 주 40 근무시간 기준]  [1번 최종 재캘리브레이션]
-#   Normal / High Demand = 프린터 유효 처리용량 대비 부하율 80% / 92% (정의 B)
-#   Stress = 부하율 97% [권장안: 구 λ 기준 '2 x Normal', 'λ=600' 을 부하율 기준으로 재정의,
-#            이 틀로 탐색 후 30회 반복 평균 ρ = 97.0% [96.9, 97.2] 확인]
+# 시나리오별 주문 도착률 λ [건/주, 주 40 근무시간 기준]
+#   [2026-12-14 재캘리브레이션] 부품을 실제 SLA 크기(PART_CATALOG)로 바꾸자 병목이 프린터 -> 후가공 작업자로 이동
+#   (같은 주문량에서 후가공 작업자 87% · 프린터 52%). 그래서 기준을 '프린터 부하율' -> '병목 자원 부하율'로 바꿈:
+#   Normal / High Demand / Stress = 병목(후가공 작업자 3명) 가동률 80% / 92% / 97%.
+#   30회 반복(100주, 시드 = REPLICATION_ROOT_SEED) 평균: 80.1% / 92.0% / 96.9% (프린터 ρ 46.2% / 51.9% / 54.6%)
+#   예전 값 (소형 부품, 프린터 ρ 80/92/97% 기준): {"Normal": 629.7, "High Demand": 723.4, "Stress": 764.5}
 SCENARIO = "Normal"
-SCENARIO_ARRIVAL_RATES = {"Normal": 629.7, "High Demand": 723.4, "Stress": 764.5}
+SCENARIO_ARRIVAL_RATES = {"Normal": 27.1, "High Demand": 31.2, "Stress": 33.1}
 ORDER_ARRIVAL_RATE_PER_WEEK = None   # None = SCENARIO 값 사용. 숫자를 넣으면 그 값으로 덮어씀
 # 도착간격 = Exp(평균 = 주당 근무시간 / λ) — 근무시간에만 도착 (random 모드)
 
 ORDER_QUANTITY = ("const", 1)                      # [공통7] 주문 1건 = 부품 1개 ⚠️
-ORDER_AREA_MM2 = ("uniform", 400, 1600)            # [1번] 부품 바닥 면적
+# 예전 소형 부품 가정 (PART_CATALOG = None 일 때만 사용). 2026-12-14 부터 기본은 아래 PART_CATALOG
+ORDER_AREA_MM2 = ("uniform", 400, 1600)            # [1번] 부품 바닥 면적 (20×20~40×40 mm)
 ORDER_HEIGHT_MM = ("tri", 20, 40, 80)              # [4번] 부품 높이
+
+# 부품 카탈로그 [2026-12-14 변경: 소형 부품 가정 -> 링크솔루션 SLA 주문 유형]  ⚠️ 크기·비율은 추정, 인터뷰 확인
+#   주문마다 종류를 share 비율로 고르고, 그 종류의 바닥 가로·세로(uniform)·높이(tri)를 뽑음. 면적 = 가로 × 세로.
+#   크기 상한 = 시뮬레이션 프린터 LINK SL-600 조형 크기 600 × 600 × 400 mm (layout.json, 공식 사양).
+#   resin 은 화면 표시용 (모델은 ORDER_MATERIALS 단일 레진 그대로 — 레진 교체 모델 없음).
+#   근거·출처: docs/VPP_가정값_변경_2026-12-14.md
+PART_CATALOG = {
+    "lamp_lens":     {"name": "Automotive lamp lens / housing", "share": 0.15, "resin": "Clear",
+                      "width_mm": ("uniform", 200, 450), "depth_mm": ("uniform", 150, 300),
+                      "height_mm": ("tri", 100, 180, 300)},
+    "interior_trim": {"name": "Interior trim / dashboard section", "share": 0.15, "resin": "ABS-like",
+                      "width_mm": ("uniform", 250, 580), "depth_mm": ("uniform", 150, 400),
+                      "height_mm": ("tri", 60, 120, 250)},
+    "exterior_trim": {"name": "Exterior trim (mirror cap, grille / bumper segment)", "share": 0.15,
+                      "resin": "ABS-like",
+                      "width_mm": ("uniform", 200, 450), "depth_mm": ("uniform", 100, 250),
+                      "height_mm": ("tri", 80, 130, 250)},
+    "housing_proto": {"name": "Robot / drone / device housing prototype", "share": 0.20, "resin": "ABS-like",
+                      "width_mm": ("uniform", 100, 300), "depth_mm": ("uniform", 80, 250),
+                      "height_mm": ("tri", 40, 90, 200)},
+    "design_mockup": {"name": "Product design mock-up", "share": 0.15, "resin": "White",
+                      "width_mm": ("uniform", 120, 350), "depth_mm": ("uniform", 80, 250),
+                      "height_mm": ("tri", 40, 100, 250)},
+    "small_part":    {"name": "Small functional part / jig / bracket", "share": 0.20, "resin": "Tough",
+                      "width_mm": ("uniform", 30, 120), "depth_mm": ("uniform", 20, 100),
+                      "height_mm": ("tri", 15, 40, 100)},
+}
 ORDER_MATERIALS = {"Resin_A": 1.0}                 # [공통7] 단일 레진 가정 ⚠️
 URGENT_PROBABILITY = 0.10                          # [공통7] 긴급 10% ⚠️
-DUE_DATE_SLACK_NORMAL = ("tri", 16, 24, 40, "h")   # [공통7] 근무시간 = Tri(2,3,5) 근무일
-DUE_DATE_SLACK_URGENT = ("tri", 4, 8, 16, "h")     # [공통7] 근무시간 = Tri(0.5,1,2) 근무일 ⚠️
+# [2026-12-14 변경: 2배] 링크솔루션 SLA 페이지 제작기간 4~10일 -> 일반 Tri(4,6,10) 근무일. 긴급도 같은 비율(×2)
+#   (예전: 일반 ("tri", 16, 24, 40, "h") = Tri(2,3,5) 근무일, 긴급 ("tri", 4, 8, 16, "h") = Tri(0.5,1,2) 근무일)
+DUE_DATE_SLACK_NORMAL = ("tri", 32, 48, 80, "h")   # [공통7] 근무시간 = Tri(4,6,10) 근무일
+DUE_DATE_SLACK_URGENT = ("tri", 8, 16, 32, "h")    # [공통7] 근무시간 = Tri(1,2,4) 근무일 ⚠️
 
 # =========================================================
 # Equipment  [4 · 6 · 7번]
@@ -67,8 +99,13 @@ UV_CURING_MACHINE_COUNT = 1
 #   배치 확정: 면적 채움률(S) 또는 최장 대기(T) 중 먼저. 같은 재료끼리, 도착 순서대로 채움.
 # =========================================================
 BUILD_PLATE_MAX_PARTS = None         # 부품 수 상한 없음 (면적 기준)
-BUILD_PLATE_AREA_MM2 = 40_000        # 200 x 200 mm
-BATCH_FILL_RATIO = 0.70              # S = 28,000 mm²
+# [2026-12-14 변경] 200 x 200 mm(40,000) -> 600 x 600 mm: 시뮬레이션 프린터 P1·P2 = LINK SL-600 (공식 조형 600×600×400)
+BUILD_PLATE_AREA_MM2 = 360_000       # 600 x 600 mm
+BATCH_FILL_RATIO = 0.70              # S = 252,000 mm² (비율은 그대로)
+# [2026-12-14 추가] 다음 부품이 판 위에 '실제로' 놓이는지 확인 (부품 사이·가장자리 간격 mm). 못 놓으면 배치 확정(OVERFLOW).
+#   큰 부품은 면적 합만으로는 판에 다 올라간다는 보장이 없어서 (예: 560×380 + 450×300). None = 면적만 확인(예전)
+#   5 mm = 서포트·탈거 공구가 들어갈 최소 간격 가정 ⚠️ 인터뷰 확인
+PLATE_PART_GAP_MM = 5
 BATCH_MAX_WAIT_TIME = ("const", 8, "h")   # T = 근무시간 8h = 1근무일 [권장안: 기존 24h(=3근무일)에서 변경]
 BATCH_SAME_MATERIAL_ONLY = True
 
@@ -116,6 +153,18 @@ SUPPORT_REMOVAL_TIME = ("tri", 30, 60, 150, "s")    # [8번] 부품당 ⚠️
 SURFACE_TREATMENT_TIME = ("tri", 60, 120, 300, "s") # [9번] 부품당, 모든 부품에 적용 ⚠️
 INSPECTION_TIME = ("tri", 20, 40, 90, "s")          # [10번] 부품당 전수검사 ⚠️
 PACKAGING_TIME = ("tri", 30, 60, 120, "s")          # [11번] 부품당 (합격품만) ⚠️
+
+# 부품당 작업시간의 크기 배율 [2026-12-14 추가]  ⚠️ 지수는 가정
+#   실제 시간 = 위 분포에서 뽑은 값 × (부품 바닥 면적 / ref_area_mm2) ^ 지수
+#   ref_area_mm2 = 1,000 mm² = 예전 평균 부품 -> 예전 크기 부품은 예전 시간 그대로 (위 분포 값은 안 바꿈)
+#   지수 1   : 서포트 제거·표면처리 — 손으로 떼고 다듬는 면적이 넓어지는 만큼 (면적 비례)
+#   지수 0.5 : 검사·포장·부품 탈거 — 재는 곳·포장 둘레·떼어 내는 길이만큼 (길이 비례)
+#   None 이면 배율 1 (예전 모델). 세척·UV 로드당 시간은 레진·장비가 정하므로 배율 없음
+PART_TIME_SIZE_SCALING = {
+    "ref_area_mm2": 1000,
+    "exponent": {"SUPPORT_REMOVAL_TIME": 1.0, "SURFACE_TREATMENT_TIME": 1.0,
+                 "INSPECTION_TIME": 0.5, "PACKAGING_TIME": 0.5, "PART_REMOVAL_TIME_PER_PART": 0.5},
+}
 
 # =========================================================
 # Human resources  [최종 하류 인력 재검증]
@@ -251,7 +300,9 @@ EQUIPMENT_FAILURE = {
 }
 # 프린터 유효 처리용량 [h/주]: 포화 시 주당 최대 출력시간 (1번 정의 B 의 분모)
 #   None 이면 부하율(ρ) KPI 생략. 설정 변경 후 재측정: python -m src.analysis.capacity
-PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK = 106.4
+#   [2026-12-14 재측정] 106.4 -> 128.6 (python -m src.analysis.capacity, 시드 42/7/123 = 129.13/128.51/128.23).
+#   큰 부품은 출력 1회가 길어(평균 약 9h) 밤 무인운전 시간을 더 많이 씀 -> 주당 쓸 수 있는 출력시간이 늘어남
+PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK = 128.6
 
 # =========================================================
 # Consumables  [공통3]   재고 제약 없음 (소모량 추적만)

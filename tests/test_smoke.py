@@ -272,14 +272,15 @@ def test_config_typo_and_bad_values_are_rejected():
 
 @pytest.mark.parametrize("key", ["ORDER_HEIGHT_MM", "ORDER_AREA_MM2", "DUE_DATE_SLACK_URGENT"])
 def test_random_mode_requires_order_distributions(key):
-    cfg = SimConfig.from_parameters()
+    # ORDER_AREA_MM2 · ORDER_HEIGHT_MM 은 PART_CATALOG 가 없을 때(예전 방식)만 필요 [2026-12-14]
+    cfg = SimConfig.from_parameters().replace(PART_CATALOG=None)
     cfg.replace(**{key: None})                                   # csv 모드에서는 필요 없으므로 허용
     with pytest.raises(ValueError, match=key):
         cfg.replace(ORDER_SOURCE="random", **{key: None})        # random 모드에서는 실행 전에 이름과 함께 오류
 
 
 def test_resample_rework_requires_geometry_distributions():
-    cfg = SimConfig.from_parameters()
+    cfg = SimConfig.from_parameters().replace(PART_CATALOG=None)   # 카탈로그가 있으면 같은 종류에서 새로 뽑음
     cfg.replace(ORDER_HEIGHT_MM=None, REWORK_SAME_GEOMETRY=True)
     with pytest.raises(ValueError, match="ORDER_HEIGHT_MM"):
         cfg.replace(ORDER_HEIGHT_MM=None, REWORK_ENABLED=True, REWORK_SAME_GEOMETRY=False)

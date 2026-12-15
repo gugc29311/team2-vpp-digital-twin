@@ -666,11 +666,25 @@ class VPPSimulation:
         return len(r.users) + self._pending_builds < r.capacity
 
     def _release_expired(self):
-        """T 가 지난 배치를 빈 프린터 수만큼 (T 가 먼저 지난 순서로) 확정."""
+        """
+        T 가 지난 배치를 빈 프린터 수만큼 확정. 고르는 순서는 프린터 순서 규칙을 따름 [v0.7.1]
+          URGENT_FIRST: 긴급 부품이 든 판 먼저 / EDD: 가장 이른 납기가 빠른 판 먼저 / FCFS · SPT: T 가 먼저 지난 판 먼저
+          (SPT 의 출력시간은 확정 뒤에 정해지므로 여기서는 FCFS 와 같음)
+        """
+        rule = self.cfg.DEFAULT_SCHEDULING_RULE
         while self._expired and self._printer_free():
-            b = self._expired.pop(0)
+            i = min(range(len(self._expired)), key=lambda k: self._expired_key(rule, k))
+            b = self._expired.pop(i)
             if not b.closed:
                 self._close_batch(b, "TIME")
+
+    def _expired_key(self, rule, k):
+        b = self._expired[k]
+        if rule == "URGENT_FIRST":
+            return (not b.has_urgent, k)
+        if rule == "EDD":
+            return (b.earliest_due, k)
+        return (k,)
 
     def _close_batch(self, b, trigger):
         b.closed_time, b.trigger = self.env.now, trigger

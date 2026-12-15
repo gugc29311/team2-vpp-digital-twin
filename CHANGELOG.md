@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.7.1 - 2026.12.16
+
+긴급 주문 우선순위를 프린터 쪽에 적용하고 규칙 조합을 비교하는 실험 추가. **기본값(FCFS, 긴급 섞음)은 그대로** → 기본 결과 변화 없음.
+
+### Changed
+- 판 확정 순서 (`simulation._release_expired`): 빈 프린터가 생겼을 때 T 가 지나 기다리던 판이 여러 장이면
+  프린터 순서 규칙(`DEFAULT_SCHEDULING_RULE`)을 따름 — URGENT_FIRST 는 긴급이 든 판, EDD 는 납기가 이른 판 먼저.
+  FCFS · SPT 는 예전처럼 T 가 먼저 지난 판 먼저
+- `dispatch.py` 설명: URGENT_FIRST 가 FCFS 와 같다는 경고는 예전(판당 약 28부품) 이야기 → 지금(판당 약 2부품)은 실제로 순서가 바뀜
+
+### Added
+- `src/experiments/urgent.py`: 프린터 규칙 FCFS / URGENT_FIRST / EDD × 긴급 판 mixed / separate(긴급끼리 4 근무h)
+  6개 조합, Normal · Stress, 30회 × 100주 → `outputs/urgent.csv`. 납기(전체 · 긴급 · 일반) · 리드타임 · ρ · 판당 부품 수 +
+  긴급 주문이 단계별(작업 배정 · 판 대기 · 프린터 대기 · 출력 · 후공정)로 보낸 시간
+- 작업자 대기열 긴급 우선은 넣지 않음: 후공정 가동률 25–31% 라 대기열이 거의 없음 (실험의 `urg post h` 로 확인)
+
+### Results (`python -m src.experiments.urgent`, 30회 × 100주)
+- Normal 긴급 납기: FCFS · 섞음 26.8% → URGENT_FIRST · 섞음 30.9% → URGENT_FIRST · 긴급끼리 **56.9%** (전체 65.2% → 64.3%, 일반 69.5% → 65.1%)
+- Stress 긴급 납기: 8.6% → 13.0% → **40.7%** (전체 28.2% → 22.4%, 일반 30.4% → 20.3%)
+- 긴급 주문의 판 대기(투입 → 확정)가 섞을 때 평균 55h → 긴급끼리 16h. 프린터 순서만 바꾸는 효과는 작음
+- README 에 비교표 추가. 기본값은 그대로 (FCFS · 섞음)
+
+### Tests
+- 새 테스트 `tests/test_urgent_priority.py` (기다리던 판 확정 순서 손계산 FCFS / URGENT_FIRST / EDD · 실험 스크립트 실행)
+
+### Docs
+- v0.7.0 Docs 항목 한 줄 정리
+
 ## v0.7.0 - 2026.12.16
 
 명세서(기업연계 캡스톤디자인 요구 명세서) 8절 Team 2 대조 검토에서 찾은 모델 값·설정 오류 수정.
@@ -8,7 +36,7 @@
 ### Changed
 - 출력시간 방식 `VPP_BUILD_TIME_MODE = "scan"` (새로 추가, 기본값): 셋업 + 층수 × 리코팅 + 레이저 스캔
   (Σ 부품 바닥 면적 × 충전률 × 그 부품 층수 ÷ (해칭 간격 × 스캔 속도)). SL-600 은 레이저 SLA 라 판에 부품이 많을수록 층당 시간이 늘어남
-  - 이유: 예전 `height` 방식(층당 8초 고정)은 판 1장을 약 1,460 g/h 로 출력 → 공개 600 mm급 SLA 75~180 g/h 보다 8~20배 빨랐음
+  - 이유: 예전 `height` 방식(층당 8초 고정)은 판 1장을 약 1,460 g/h 로 출력 → 공개 600 mm급 SLA 75–180 g/h 보다 8–20배 빨랐음
     (2026-12-16 `check_build_rate.py` 로 확인: 판당 13.0 kg · 8.9 h)
   - 새 가정값 ⚠️: 층 0.05 → 0.1 mm, `RECOAT_TIME_PER_LAYER` 10 s, `SCAN_SPEED_MM_S` 3000, `HATCH_SPACING_MM` 0.1,
     `SCAN_FILL_RATIO` None(= 레진 충전률 평균) → 약 130 g/h, 판 1장 평균 약 46h (재보정 후 Normal, 판당 약 1.9개)
@@ -20,19 +48,19 @@
 - 빌드 플랫폼 유한 `SPARE_BUILD_PLATFORMS` None → 1 ⚠️ [명세서 8절 Build Plate]
 - 출력 셋업 담당 `BUILD_SETUP_WORKER = "job_assignment_workers"` ⚠️ [명세서 8절 작업자 필요 여부]:
   그 사람이 와서 셋업(`BUILD_SETUP_START/END`)을 시작해야 출력 시작. 셋업 시간 동안 사람 점유. 이벤트는 주문 상태를 바꾸지 않음
-- 출력 실패율 `PRINT_FAILURE_RATE` 0 → 3% ⚠️ (Formlabs 의뢰 시험 1.3% ~ 비교 프린터 25.3%)
-- UV 경화 시간 10~25분 → Tri(15, 45, 120)분 ⚠️ (산업용 SLA 후경화 15~120분, 재료에 따라 다름)
+- 출력 실패율 `PRINT_FAILURE_RATE` 0 → 3% ⚠️ (Formlabs 의뢰 시험 1.3% – 비교 프린터 25.3%)
+- UV 경화 시간 10–25분 → Tri(15, 45, 120)분 ⚠️ (산업용 SLA 후경화 15–120분, 재료에 따라 다름)
 - 판 확정 규칙 `BATCH_CLOSE_WHEN_PRINTER_FREE = True` (새로 추가, 기본값): T(8h)가 지나도 빈 프린터가 없으면 판을 열어 두고
   같은 레진 부품을 계속 받다가 프린터가 비는 순간 확정. 채움률 S 에 닿으면 예전처럼 바로 확정. 긴급 전용 배치는 T 그대로
-  - 이유: 첫 재보정 실행에서 판당 1.5~2개만 실림 (출력 38~54h 인데 8h 만에 닫음 + 레진 4종으로 나뉨)
+  - 이유: 첫 재보정 실행에서 판당 1.5–2개만 실림 (출력 38–54h 인데 8h 만에 닫음 + 레진 4종으로 나뉨)
   - 교차 검사(`crosscheck`)도 이 규칙일 때는 'TIME 확정은 T 이후' 로 검사. MES 콘솔 Close rule 문구에 'and a printer is free'
 - 프린터 유효 처리용량 측정 `measure_printer_capacity(full_flow=True)`: 전체 공정을 작업자 20배로 돌려서 잼
   (예전 '프린터만' 측정은 통 교체 · 예비 판 부족으로 막히는 시간이 빠져 ρ 가 약 93% 에서 더 못 올라감)
 - 재보정 [v0.7.0]: λ (Normal / High Demand / Stress) 27.1 / 31.2 / 33.1 → **8.24 / 9.72 / 10.42** 건/주
   (병목 = 프린터 ρ 80 / 92 / 97% 기준, 10회 반복), `PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK` 128.6 → **271.1**.
-  병목이 후가공 작업자 → 프린터로 돌아감 (후가공 25~31%). 프린터 2대 유지 ⚠️ (3대·4대도 병목은 프린터)
+  병목이 후가공 작업자 → 프린터로 돌아감 (후가공 25–31%). 프린터 2대 유지 ⚠️ (3대·4대도 병목은 프린터)
 - 긴급 납기 여유 Tri(1,2,4) → **Tri(2,3,5) 근무일** ⚠️: 빈 공장 리드타임 근무 19h(중앙)·38h(90%)보다 예전 여유가 짧았음.
-  일반 Tri(4,6,10) 근무일은 유지 (링크솔루션 제작기간 4~10일, 빈 공장 90% 값보다 큼)
+  일반 Tri(4,6,10) 근무일은 유지 (링크솔루션 제작기간 4–10일, 빈 공장 90% 값보다 큼)
 - 인원 구성 비교 재실행 (`python -m src.experiments.staffing --reps 30 --jobs 2`): 6개 구성 모두 신뢰구간 안에서 같음
   (납기 Normal 약 65% · Stress 약 29%, 긴급 27% / 9%). 병목이 프린터라 인원 영향 없음 → README 인원 구성 비교 절 v0.7.0 으로 교체
 ### Added (재보정)
@@ -43,13 +71,12 @@
 - `README.md` 를 핵심만 남겨 다시 씀 (설치 · 실행, 모델 요약표, 대시보드, 폴더 구조, 실험 방법, CSV 형식)
 - 옛 변경사항 메모 삭제: `docs/변경사항_2026-11-02_03.md` · `_11-04.md/.diff` · `_11-05.md/.diff` · `docs/MES_콘솔_화면_추가_2026-11-20.md`
   (내용은 CHANGELOG 에 있음)
-- 코드 주석 · docstring · 테스트 · 문서에서 피드백 출처 표기와 다른 팀 화면 참고 표기를 지움 (동작 변화 없음)
 
 ### Tests
-- 새 테스트 `tests/test_scan_build_time.py` (손계산 · 면적 비례 · 실행 결과 = 식 · 설정 검사 · slow: 기본값 75~180 g/h),
+- 새 테스트 `tests/test_scan_build_time.py` (손계산 · 면적 비례 · 실행 결과 = 식 · 설정 검사 · slow: 기본값 75–180 g/h),
   `tests/test_v070_resin_setup.py` (카탈로그 레진 · 난수 순서 · 통 교체 손계산 · 같은 레진 프린터 우선 · 셋업 담당 JA/PO · 기본값)
 - `tests/conftest.py`: 로직 테스트(`LOGIC_OVERRIDES`)와 예전 물량 테스트(`LEGACY_SMALL_PARTS`)는 예전 조건으로 고정
-  (판 무한 · 셋업에 사람 없음 · 통 교체 없음, LEGACY 는 height 방식 · 층 0.05 · 출력 실패 0 · UV 10~25분)
+  (판 무한 · 셋업에 사람 없음 · 통 교체 없음, LEGACY 는 height 방식 · 층 0.05 · 출력 실패 0 · UV 10–25분)
 - `test_mes_dashboard`, `test_order_model`: scan 방식에서는 실제 출력시간 ≥ 부품 단독 예상
 - 새 테스트 `tests/test_batch_close_printer_free.py` (프린터가 빌 때 확정 손계산 · 규칙 OFF · 빈 프린터 있으면 T · 기본값)
 - `conftest`: LOGIC · LEGACY 는 `BATCH_CLOSE_WHEN_PRINTER_FREE=False` (예전 규칙)
@@ -70,7 +97,7 @@
 - 인원 구성 비교 실험 `src/experiments/staffing.py`: 6개 구성 × Normal · Stress, 30회 × 100주, 평균 + 95% CI, 결과 `outputs/staffing.csv`
   - A 기준 3 · 3 · 1 / B 2 · 4 · 1 / C 1 · 5 · 1 / D cross 3 · 3 · 1 / E pooled 3 · 3 · 1 / F 3 · 4 · 1 (8명)
   - `python -m src.experiments.staffing` (빠른 확인: `--reps 5 --weeks 20`), `parameters.py` 는 고치지 않고 설정 덮어쓰기만 사용
-- 프리셋 **Cross Help** (`src/experiments/scenarios.py`): Normal + 배치 방식 cross. 작업배정 3명(JA1~3) · 검사원(QI1)이
+- 프리셋 **Cross Help** (`src/experiments/scenarios.py`): Normal + 배치 방식 cross. 작업배정 3명(JA1–3) · 검사원(QI1)이
   자기 일이 없을 때 후공정을 도움. 역할별 인원 3 · 3 · 1 그대로
   - `python main.py --preset "Cross Help"`, 대시보드 · MES 콘솔 Scenario 에서 선택 (help 문구에 Cross Help 추가)
 - 테스트 `tests/test_staffing.py` (6개 구성 불변식 · 기준 구성 = parameters.py), `test_cross_help_preset_*` 2개
@@ -121,7 +148,7 @@
 - MES 콘솔 기능 4개
   - `Run` 실행 기록 (Run log): 실행마다 이전 실행 대비 바뀐 설정과 납기 준수율 · 리드타임 · 처리량 · bottleneck 변화
   - 작업자 필요 표시: 출력 끝난 판 꺼내기 대기 · 근무시간 밖이라 못 올림 · Blocked (`Status` · `Equipment` · 2D 평면도)
-  - 단계별 대기: 주문 1건의 01~06 단계별 작업 · 대기 · 이동 시간 막대 (`Orders`)
+  - 단계별 대기: 주문 1건의 01–06 단계별 작업 · 대기 · 이동 시간 막대 (`Orders`)
   - 2D 평면도: `Status` 에서 3D / 2D plan 전환, 같은 시계로 재생
 - MES 콘솔 부품 표시: `Orders` 부품 종류 · 크기 열, `Schedule` 판별 부품 종류 수, `Plates` 실제 가로 × 세로 배치 ·
   부품 종류 × 기종(SL-600 / SL-1600 / SL-2300) 판 1장 적재 수, `Run` 부품 비율 · 배치 확인 설정, 상단 바 bottleneck
@@ -130,7 +157,7 @@
 ### Changed
 - 가정값 (공개 자료 기반 추정, 인터뷰 확인 전)
   - 플레이트 `BUILD_PLATE_AREA_MM2`: 40,000 (200 × 200) → 360,000 mm² (600 × 600, LINK SL-600)
-  - 납기 여유 2배: 일반 Tri(2,3,5) → Tri(4,6,10), 긴급 Tri(0.5,1,2) → Tri(1,2,4) 근무일 (링크솔루션 SLA 제작기간 4~10일)
+  - 납기 여유 2배: 일반 Tri(2,3,5) → Tri(4,6,10), 긴급 Tri(0.5,1,2) → Tri(1,2,4) 근무일 (링크솔루션 SLA 제작기간 4–10일)
   - λ 기준: 프린터 부하율 → bottleneck(후가공 작업자) 부하율 80 / 92 / 97%.
     Normal / High / Stress = 629.7 / 723.4 / 764.5 → 27.1 / 31.2 / 33.1 건/주
   - 프린터 유효 처리용량 `PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK`: 106.4 → 128.6 h/주 (재측정)
@@ -163,7 +190,7 @@
   - `Schedule`: 프린터별 플레이트(배치) 간트 차트 + 고장 · PM · Blocked 구간, 플레이트 표 (채움률 · 높이 · 출력시간)
   - `Equipment`: 설비 카드 (선택 시각의 상태 · 지금 작업 · 가동률 · 고장), 상태별 시간, 작업자 · AMR 표
   - `KPIs`: 처리량 · 납기 준수율 · 리드타임 · WIP · ρ · 재출력, 단계별 시간, 일별 출하 · WIP, 자원 가동률 · 병목
-  - `Run`: 공정 단계별 설정 (01 주문 ~ 06 포장·출하, 인력·운반, 고장). 기본값과 다른 값만 덮어써서 실행 (`parameters.py` 변경 없음)
+  - `Run`: 공정 단계별 설정 (01 주문 – 06 포장·출하, 인력·운반, 고장). 기본값과 다른 값만 덮어써서 실행 (`parameters.py` 변경 없음)
   - `Plates`: 플레이트별 부품 배치 그림, 출력시간 계산식 (셋업 + 층수 × 층당 시간), 같은 부품이 판 1장에 몇 개 들어가는지 계산기
 - `dashboard/mes_data.py`: MES 화면용 데이터 가공 (공정 흐름 · 주문/플레이트 표 · 판 배치 · Run 설정 항목)
 - `dashboard/mes_console.py`: MES 화면 HTML 조각 (현황 콘솔 · 상단 바 · 플레이트 그림 · 어두운 스타일)
@@ -237,7 +264,7 @@
 - 이동 ⑥ 검사실 -> 포장실 (`TRANSPORT_6_TO_PACKING`): 배치의 합격품을 포장 담당(없으면 검사원)이 옮긴 뒤 포장.
   단일 주문 손계산 46.5h -> 47h, 이벤트 39개 -> 41개
 - KPI `util_amrs`, `amr_wait_h_mean`, `amr_trips_per_week`, `unit_table` (설비 대별 가동률·처리 건수·부품·고장·상태 시간),
-  `order_stage_table` + `stage_*_h_mean` (접수 -> 작업 배정 -> 배치 형성 -> 프린터 대기 -> 출력 -> 후공정~포장)
+  `order_stage_table` + `stage_*_h_mean` (접수 -> 작업 배정 -> 배치 형성 -> 프린터 대기 -> 출력 -> 후공정–포장)
 - 대시보드 화면 2종: 고객용 (요약 지표 · 주문 단계별 시간 · 3D Replay) / 개발자용 (설비·작업자 상세, AMR 표,
   주문 대기시간 분해, 검증 탭)
 - 3D Replay 실시간 모드 (1초 = 1초, 개발자용): 작업자·AMR·설비 상태를 이벤트 시각 그대로 그림. 문 앞 선반, 운반물·남은 시간 표시,
@@ -251,7 +278,7 @@
 ### Changed
 - `LOCATIONS`: 주문 접수·배치 구성 = `Virtual` (실물 없음, v0.1.1 의 `Print Room` 에서 변경). 작업 배정은 `Print Room` 유지.
   Replay 에서 방이 아니라 '실물 없음(전산)' 으로 따로 셈
-- 회귀 기대 범위 `util_post_process_workers` 0.48~0.53 -> 0.44~0.49 (운반 1회 평균 2.3분 -> 수십 초)
+- 회귀 기대 범위 `util_post_process_workers` 0.48–0.53 -> 0.44–0.49 (운반 1회 평균 2.3분 -> 수십 초)
 - 로직 테스트 설정(LOGIC_CFG)은 `TRANSPORT_MODE="worker"`, `MOVE_TIME_MODE="fixed"` 로 기존 손계산 유지
 - `main.py`: 어느 폴더에서 실행해도 프로젝트 최상위 폴더 기준으로 동작 (VS Code ▶ 실행 가능).
   `--orders`·`--out` 에 준 상대경로는 실행한 위치 기준 (기본 `outputs/` 는 프로젝트 폴더)
@@ -260,7 +287,7 @@
 - `src/__init__.py` `__version__` 0.1.0 -> 0.1.2 (v0.1.1 에서 갱신 누락)
 
 ### Fixed
-- 세척기·UV기에 적재가 끝난 부품(`LOADING_END` ~ 인출 전)이 '대기(Waiting)'로 분류되던 버그 -> 'Processing'.
+- 세척기·UV기에 적재가 끝난 부품(`LOADING_END` – 인출 전)이 '대기(Waiting)'로 분류되던 버그 -> 'Processing'.
   Replay 방별 작업/대기 수, `state_at`(--at), 이벤트 로그 state 열, `order_summary.csv` current_state 에 반영 (KPI 영향 없음)
 - 3D 실시간 Replay: 설비 상태 번호표가 두 개(MACHINE_STATES / STATE_COLORS 순서)라 Running <-> Idle 이 뒤바뀌어 보이던 버그.
   번호표를 MACHINE_STATES 하나로 통일
@@ -281,7 +308,7 @@
 
 ### Added
 - Streamlit 대시보드 `dashboard/app.py` [명세서 11절 Dashboard]: `python -m streamlit run dashboard/app.py`
-  - 사이드바: 시나리오(프리셋 포함) · 기간(1~4주, 워밍업 0) · 시드 · 프린터 순서 규칙 -> [실행]. 같은 설정은 캐시 재사용
+  - 사이드바: 시나리오(프리셋 포함) · 기간(1–4주, 워밍업 0) · 시드 · 프린터 순서 규칙 -> [실행]. 같은 설정은 캐시 재사용
   - 탭 5개: KPI 요약 / 시간 추이 / 장비 상태 타임라인 / 2D 공장 Replay / 3D 공장 Replay
   - 주문 추적: 주문 ID 입력 -> 전체 이벤트 표 [명세서 14절 Level 2]
 - `dashboard/data.py`: 대시보드용 실행 · 표 가공, Replay 시각별 상태 재구성 `replay_states` (`state_at` 을 방 단위로 묶음),
@@ -295,7 +322,7 @@
 - requirements: `streamlit>=1.50`, `plotly>=5.18`
 
 ### Changed
-- 2D · 3D Replay: 날짜 선택 없이 시뮬레이션 전체 기간(Day 1 09:00 ~ 종료)을 연속 재생.
+- 2D · 3D Replay: 날짜 선택 없이 시뮬레이션 전체 기간(Day 1 09:00 – 종료)을 연속 재생.
   슬라이더에 날짜 눈금 `D1(월)`, `D2(화)` …, 시간 간격 15/30/60/120분(기본 1주 = 30분, 2주 이상 = 60분),
   프레임 1000개 초과 시 경고, 2D 재생 속도에 "매우 빠르게" 추가
 - 주문은 온라인 접수 -> `Order Desk` 방 제거. `LOCATIONS` 의 Order Reception · Job Assignment · Batch Formation 을

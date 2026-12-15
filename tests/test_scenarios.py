@@ -58,10 +58,10 @@ def test_main_rejects_bad_preset_usage(argv):
 def test_with_limits_preset_turns_on_suggested_limits():
     """'With Limits' = Normal + 추천 상한 4종. 사이드바 처음 값·build_config 가 같은 값을 쓰고, 기본값은 예비 판 1개 외에 '제한 없음'."""
     from dashboard import data
-    assert data.scenario_limits("With Limits") == (1, 225, 40, 45)
+    assert data.scenario_limits("With Limits") == (1, 20, 8, 8)
     assert data.scenario_limits("Normal") == data.default_limits()
     cfg = data.build_config("With Limits", 1, 42, "FCFS", limits=data.scenario_limits("With Limits"))
-    assert tuple(cfg.values[k] for k in data.LIMIT_KEYS) == (1, 225, 40, 45)
+    assert tuple(cfg.values[k] for k in data.LIMIT_KEYS) == (1, 20, 8, 8)
     assert cfg.arrival_rate_per_week == SimConfig.from_parameters().replace(SCENARIO="Normal").arrival_rate_per_week
     assert data.default_limits() == (1, None, None, None)         # parameters.py 기본값: 예비 판 1개, 나머지 제한 없음 [v0.7.0]
 

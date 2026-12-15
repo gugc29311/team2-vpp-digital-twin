@@ -18,6 +18,7 @@ from dashboard import data
 from dashboard.i18n import fmt_time
 from src.analysis.event_schema import transport_route
 from src.utils.packing import pack
+from src.experiments.scenarios import LIMITS
 from src.model.config import SimConfig
 from src.model.order_source import scan_hours
 from src.model.simulation import VPPSimulation
@@ -55,15 +56,17 @@ RUN_SECTIONS = (
         dict(key="BATCH_MAX_WAIT_TIME", label="Close batch after max wait (T, working h)", kind="const", min=0.0),
         dict(key="PLATE_PART_GAP_MM", label="Check parts physically fit — gap between parts (mm)", kind="opt_float",
              min=0.0, start=5.0, help="Unticked = area-only rule (old model)"),
-        dict(key="WIP_LIMIT", label="WIP limit (orders on the floor)", kind="opt_int", min=1, start=225),
+        dict(key="WIP_LIMIT", label="WIP limit (orders on the floor)", kind="opt_int", min=1, start=LIMITS["WIP_LIMIT"]),
     )),
-    ("03 Printing", "VPP printers and build time = setup + layers × time per layer", (
+    ("03 Printing", "VPP printers and build time = setup + layers × recoat + laser scan of the parts", (
         dict(key="VPP_PRINTER_COUNT", label="VPP printers", kind="int", min=1, max=20,
              help="Printer load ρ uses the measured capacity for the default printer count; with a different count "
                   "look at utilization instead (re-measure with python -m src.analysis.capacity)"),
         dict(key="BUILD_SETUP_TIME", label="Build setup time", kind="const", min=0.0),
         dict(key="LAYER_THICKNESS_MM", label="Layer thickness (mm)", kind="float", min=0.01, max=1.0, step=0.01),
-        dict(key="TIME_PER_LAYER", label="Time per layer", kind="const", min=0.1),
+        dict(key="RECOAT_TIME_PER_LAYER", label="Recoat time per layer", kind="const", min=0.0),
+        dict(key="SCAN_SPEED_MM_S", label="Laser scan speed (mm/s)", kind="int", min=100, max=20000, step=100,
+             help="Fill-scan speed. Slower = longer build (scan time grows with the part area on the plate)"),
         dict(key="PRINTER_UNATTENDED", label="Unattended printing at night / weekends", kind="bool"),
         dict(key="SPARE_BUILD_PLATFORMS", label="Spare build platforms", kind="opt_int", min=0, start=1),
     )),
@@ -77,8 +80,8 @@ RUN_SECTIONS = (
         dict(key="UV_CURING_TIME", label="UV curing time per load", kind="tri", min=0.0),
         dict(key="SUPPORT_REMOVAL_TIME", label="Support removal time per part", kind="tri", min=0.0),
         dict(key="SURFACE_TREATMENT_TIME", label="Surface treatment time per part", kind="tri", min=0.0),
-        dict(key="WASH_BUFFER_PARTS", label="Washer shelf (parts)", kind="opt_int", min=1, start=40),
-        dict(key="UV_BUFFER_PARTS", label="UV shelf (parts)", kind="opt_int", min=1, start=45),
+        dict(key="WASH_BUFFER_PARTS", label="Washer shelf (parts)", kind="opt_int", min=1, start=LIMITS["WASH_BUFFER_PARTS"]),
+        dict(key="UV_BUFFER_PARTS", label="UV shelf (parts)", kind="opt_int", min=1, start=LIMITS["UV_BUFFER_PARTS"]),
     )),
     ("05 Inspection", "100% inspection, defects are scrapped and reprinted", (
         dict(key="QUALITY_INSPECTOR_COUNT", label="Quality inspectors", kind="int", min=1, max=20),

@@ -40,6 +40,7 @@ from dashboard.replay3d import load_layout
 from src.analysis.kpi import ORDER_STAGES
 from src.entities.order import POST_PROCESSES
 from src.model.config import SimConfig
+from src.experiments.scenarios import preset_rule
 from src.scheduler.dispatch import RULES
 
 PAGES = ("Status", "Orders", "Schedule", "Equipment", "KPIs", "Run", "Plates")
@@ -119,6 +120,17 @@ def time_ticks(t_end):
             vals.append(t)
         t += 24
     return vals, [fmt_time(v).replace(" 00:00", "") for v in vals]
+
+
+def close_rule_text(cfg):
+    """판 확정 규칙 설명 (Plates 화면). T = 0 이면 '프린터가 비면 바로'."""
+    t = cfg.BATCH_MAX_WAIT_TIME
+    if t is None:
+        return "no time limit"
+    if cfg.BATCH_CLOSE_WHEN_PRINTER_FREE and not any(M.dist_numbers(t)):
+        return "or as soon as a printer is free"
+    return (f"or wait ≥ {fmt_value(t).split(' (')[0]}"
+            + (" and a printer is free" if cfg.BATCH_CLOSE_WHEN_PRINTER_FREE else ""))
 
 
 def fmt_value(v):
@@ -611,11 +623,14 @@ def page_run():
     c = st.columns(4)
     sc_opts = list(data.SCENARIO_OPTIONS)
     new_scenario = c[0].selectbox("Scenario", sc_opts, index=sc_opts.index(scenario), key="run_scenario",
-                                  help="Rush Order / With Limits / Cross Help = presets on top of Normal (assumed values)")
+                                  help="Rush Order / With Limits / Recommended / Cross Help = presets on top of Normal "
+                                       "(assumed values). Recommended = Normal + urgent-first dispatch")
     new_weeks = c[1].slider("Period (weeks)", 1, 4, int(weeks), key="run_weeks")
     new_seed = c[2].number_input("Random seed", min_value=0, value=int(seed), step=1, key="run_seed")
     rules = list(RULES)
-    new_rule = c[3].selectbox("Printer dispatch rule", rules, index=rules.index(rule), key="run_rule")
+    start_rule = rule if new_scenario == scenario else preset_rule(new_scenario)   # 시나리오를 바꾸면 그 프리셋의 규칙
+    new_rule = c[3].selectbox("Printer dispatch rule", rules, index=rules.index(start_rule),
+                              key=f"run_rule_{''.join(ch for ch in new_scenario if ch.isalnum())}")
     note("Settings are grouped by process step like the factory route. Changed values are compared with "
          "config/parameters.py — the parameter file itself is never edited.")
     values = {}
@@ -677,8 +692,7 @@ def page_plates():
     st.markdown(kpi_tiles([
         ("Build plate", f"{side:.0f} × {side:.0f} mm", f"{plate:,.0f} mm² (model setting)", ""),
         ("Close rule", f"fill ≥ {cfg.BATCH_FILL_RATIO:.0%}" if cfg.BATCH_FILL_RATIO else "–",
-         f"or wait ≥ {fmt_value(cfg.BATCH_MAX_WAIT_TIME).split(' (')[0]}"
-         + (" and a printer is free" if cfg.BATCH_CLOSE_WHEN_PRINTER_FREE else ""), ""),
+         close_rule_text(cfg), ""),
         ("Plates", f"{len(batches):,}", "formed in this run", ""),
         ("Mean parts / plate", num(sum(b.n_parts for b in batches) / len(batches), "", 1), "", ""),
         ("Mean fill", pct(sum(b.total_area for b in batches) / plate / len(batches)), "footprint area / plate", ""),

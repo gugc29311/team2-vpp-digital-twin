@@ -34,8 +34,8 @@ from dashboard.replay3d import REALTIME_SPEEDS, replay3d_html
 from src.analysis.kpi import ORDER_STAGES
 from src.analysis.kpi import MACHINE_STATES
 from src.logger.state import START_HOUR
-from src.model.config import SimConfig
 from src.resources.resources import worker_ids
+from src.experiments.scenarios import LIMITS, preset_rule
 from src.scheduler.dispatch import RULES
 
 ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
@@ -323,19 +323,18 @@ st.set_page_config(page_title="VPP Digital Twin Dashboard", layout="wide")
 st.warning(f"⚠️ {ASSUMPTION_NOTE}")
 st.title("VPP Digital Twin Dashboard")
 
-default_rule = SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE
 DEFAULT_LIMITS = data.default_limits()
 DEFAULT_WORKERS = data.default_workers()
-# (설정 키, 화면 이름, 최소값, 처음 켰을 때 값, 설명) — 처음 값 = 민감도 분석의 권장값 (src/experiments/queue_limits.py)
+# (설정 키, 화면 이름, 최소값, 처음 켰을 때 값, 설명) — 처음 값 = With Limits 값 (src/experiments/scenarios.py LIMITS)
 LIMIT_INPUTS = (
-    ("SPARE_BUILD_PLATFORMS", "Spare build platforms", 0, 1,
+    ("SPARE_BUILD_PLATFORMS", "Spare build platforms", 0, LIMITS["SPARE_BUILD_PLATFORMS"],
      "Empty platforms besides the one on each printer. A finished platform is free again only after part removal; "
      "with no empty platform the printer stays Blocked."),
-    ("WIP_LIMIT", "WIP limit (orders on the floor)", 1, 225,
+    ("WIP_LIMIT", "WIP limit (orders on the floor)", 1, LIMITS["WIP_LIMIT"],
      "CONWIP: an order needs a free slot to start job assignment; it waits at reception (not rejected) otherwise."),
-    ("WASH_BUFFER_PARTS", "Washer shelf (parts)", 1, 40,
+    ("WASH_BUFFER_PARTS", "Washer shelf (parts)", 1, LIMITS["WASH_BUFFER_PARTS"],
      "Parts may leave the build platform only if the shelf in front of the washer has room."),
-    ("UV_BUFFER_PARTS", "UV shelf (parts)", 1, 45,
+    ("UV_BUFFER_PARTS", "UV shelf (parts)", 1, LIMITS["UV_BUFFER_PARTS"],
      "A batch starts washing only if the shelf in front of the UV curer has room."),
 )
 rules = list(RULES)
@@ -346,12 +345,15 @@ with st.sidebar:
     st.header("Run settings")
     scenario = st.selectbox("Scenario", data.SCENARIO_OPTIONS,
                             help="Presets: Rush Order = Normal arrival rate + 30% urgent orders (assumed); "
-                                 "With Limits = Normal + suggested queue / buffer limits (assumed, chosen for the old small-part volume); "
-                                 "Cross Help = Normal + job-assignment / QC staff help post-processing (assumed)")
+                                 "With Limits = Normal + suggested queue / buffer limits (assumed); "
+                                 "Recommended = Normal + urgent-first dispatch; "
+                                 "Cross Help = Normal + job-assignment / QC staff help post-processing (assumed, for comparison)")
     weeks = st.slider("Period (weeks)", 1, 4, 1, help="Runs N weeks with no warm-up (KPIs include the empty start)")
     seed = st.number_input("Random seed", min_value=0, value=42, step=1,
                            help="Same seed = identical result. Change it to see how much results vary.")
-    rule = st.selectbox("Printer dispatch rule", rules, index=rules.index(default_rule))
+    rule = st.selectbox("Printer dispatch rule", rules, index=rules.index(preset_rule(scenario)),
+                        key=f"rule_{''.join(ch for ch in scenario if ch.isalnum())}",   # key per scenario -> preset rule on change
+                        help="Recommended starts with URGENT_FIRST; other scenarios start with config/parameters.py")
     with st.expander("Queue / buffer limits"):
         st.caption("Unticked = no limit (unlimited queue). Defaults come from config/parameters.py; "
                    "the 'With Limits' scenario starts with the suggested values ticked.")
@@ -495,11 +497,9 @@ with tab_kpi:
             import pandas as pd
             df = pd.read_csv(sens)
             st.dataframe(df, hide_index=True, width="stretch")
-            tip("⚠️ This study was run before the 2026-12-14 part-size change (old small-part volume, ~630 orders/week), "
-                "so the suggested values hardly bind at today's volume. "
-                "Each row = one limit value (others unlimited), mean of 3 seeds × 4 weeks. Pick the tightest value "
-                "that keeps throughput, lead time and on-time rate close to 'none'. Re-run with "
-                "`python -m src.experiments.queue_limits`.")
+            tip("Each row = one limit value (others as in config/parameters.py), mean of 10 runs × 40 weeks with the "
+                "same seeds. Suggested = the tightest value that keeps lead time within +2% and on-time rate within "
+                "-1 %p of 'none' in both Normal and Stress. Re-run with `python -m src.experiments.queue_limits`.")
 
 # ------------------------------------------------------------------ 2. 시간 추이
 with tab_trend:

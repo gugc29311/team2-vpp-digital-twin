@@ -9,18 +9,24 @@
                긴급 여부 추출은 비율과 무관하게 난수를 1개씩 쓰므로 도착 패턴·면적·높이는 Normal 과 같다
                -> 같은 시드면 '긴급 비율만 다른' 공정한 비교.
 
-  With Limits: Normal 그대로 + 큐·버퍼 상한을 민감도 분석 추천값으로 켬 (src/experiments/queue_limits.py).
-               예비 플랫폼 1 · WIP 225 · 세척기 선반 40부품 · UV기 선반 45부품 ⚠️ 모두 가정값 (인터뷰 확인 필요)
-               기본값(parameters.py)은 그대로 '제한 없음' -> 검증된 기준 결과는 바뀌지 않음.
-               ⚠️ 추천값은 2026-12-14 이전 소형 부품 물량(주 630건, WIP 약 130건) 기준. 지금 물량(주 27건, WIP 약 19건)에서는
-               상한에 거의 닿지 않음 -> 다음 버전(v0.7.0)에서 queue_limits.py 조사 범위를 바꿔 다시 정할 예정.
-  Cross Help : Normal 그대로 + 배치 방식 cross. 작업배정 3명(JA1~3)·검사원(QI1)이 자기 일이 없을 때 후공정을 도움.
-               역할별 인원(3·3·1)은 그대로 (팀 결정 '후공정 3명 유지'). 근거: src/experiments/staffing.py (D 구성)
+  With Limits: Normal 그대로 + 큐·버퍼 상한을 민감도 분석 추천값으로 켬 (src/experiments/queue_limits.py, 지금 물량 기준).
+               예비 플랫폼 1 · WIP 20건 · 세척기 선반 8부품 · UV기 선반 8부품 ⚠️ 모두 가정값 (인터뷰 확인 필요)
+               지금 물량에서 선반 8부품(판 약 4장)은 거의 차지 않고, WIP 20 은 Stress 에서만 걸림 (queue_limits.py, 10회 x 40주).
+               기본값(parameters.py)은 예비 판 1개 외에 '제한 없음' -> 검증된 기준 결과는 바뀌지 않음.
+  Recommended: Normal 그대로 + 운영 추천안 = 프린터 순서 규칙 긴급 우선(URGENT_FIRST)만.
+               판을 바로 확정(T=0)하는 지금 기본에서 일반 납기 손해 없이 긴급 납기만 오름 (src/experiments/recommended.py).
+               긴급끼리 판(URGENT_BATCH_MAX_WAIT_TIME)은 넣지 않음: 긴급 납기는 더 오르지만 일반 주문 납기가 약 6%p 떨어짐 -> 비교용.
+               With Limits 상한도 넣지 않음: WIP 상한의 접수 대기 줄이 도착 순서(FIFO)라 Stress 에서 긴급 주문이
+               일반 주문 뒤에 묶이고 전체 납기도 떨어짐.
+               토요일 근무 · 근무시간 변경은 공장 운영 결정이라 넣지 않고 비교용으로만 봄 (src/experiments/night.py).
+  Cross Help : Normal 그대로 + 배치 방식 cross. 작업배정 3명(JA1–3) · 검사원(QI1)이 자기 일이 없을 때 후공정을 도움.
+               비교용: 지금 병목은 프린터라 후공정이 한가해서 결과가 기본과 거의 같음 (src/experiments/staffing.py).
                ⚠️ '작업배정·검사원도 서포트 제거·표면처리를 같은 속도로 할 수 있다' 는 가정값
-               기본값(parameters.py)은 그대로 dedicated -> λ 기준(후공정 80/92/97%)·회귀 테스트 유지.
+               기본값(parameters.py)은 그대로 dedicated.
 
 사용
   python main.py --preset "With Limits"                # 상한을 켠 Normal
+  python main.py --preset "Recommended"                # 운영 추천안
   python main.py --preset "Cross Help"                 # 작업배정·검사원이 후공정 지원 (cross)
   python main.py --preset "Rush Order"                 # 1회
   python main.py --preset "Rush Order" --reps 30       # 30회 반복
@@ -31,11 +37,18 @@
 
 _CROSS_HELPERS = ("JA1", "JA2", "JA3", "QI1")
 
+# With Limits 상한 (queue_limits.py 추천값) ⚠️ 가정값
+LIMITS = dict(SPARE_BUILD_PLATFORMS=1, WIP_LIMIT=20, WASH_BUFFER_PARTS=8, UV_BUFFER_PARTS=8)
+# Recommended 운영 추천안 (recommended.py 가 비교용 설정과 함께 효과를 봄)
+RECOMMENDED = dict(DEFAULT_SCHEDULING_RULE="URGENT_FIRST")
+# 비교용: 긴급끼리 판 (긴급만 모은 판을 이 시간 안에 확정)
+URGENT_PLATES = {"4h": dict(URGENT_BATCH_MAX_WAIT_TIME=("const", 4, "h")),
+                 "0h": dict(URGENT_BATCH_MAX_WAIT_TIME=("const", 0, "h"))}
+
 PRESETS = {
     "Rush Order": dict(SCENARIO="Normal", URGENT_PROBABILITY=0.30),
-    # With Limits: 예전 물량 기준 추천값 (위 docstring ⚠️ 참고)
-    "With Limits": dict(SCENARIO="Normal", SPARE_BUILD_PLATFORMS=1, WIP_LIMIT=225, WASH_BUFFER_PARTS=40,
-                        UV_BUFFER_PARTS=45),
+    "With Limits": dict(SCENARIO="Normal", **LIMITS),
+    "Recommended": dict(SCENARIO="Normal", **RECOMMENDED),
     "Cross Help": dict(SCENARIO="Normal", WORKFORCE_MODE="cross",
                        WORKER_OVERRIDES={w: {"skills": ["post_process_workers"]} for w in _CROSS_HELPERS}),
 }
@@ -46,3 +59,9 @@ def apply_preset(cfg, name):
     if name not in PRESETS:
         raise KeyError(f"프리셋 '{name}' 없음 — {sorted(PRESETS)} 중 하나")
     return cfg.replace(ORDER_SOURCE="random", **PRESETS[name])
+
+
+def preset_rule(name):
+    """프리셋이 정한 프린터 순서 규칙 (없으면 parameters.py 기본값). 화면의 규칙 선택 처음 값."""
+    from src.model.config import SimConfig
+    return PRESETS.get(name, {}).get("DEFAULT_SCHEDULING_RULE", SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE)

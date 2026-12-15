@@ -34,9 +34,14 @@ def test_every_row_is_a_real_jump(summary):
 
 
 def test_down_time_is_named_as_a_clue(summary):
-    sd = summary["sudden"]
-    down = sd[sd["Down / Maintenance (h)"] >= 1]
-    assert not down.empty, "seed 42 에는 고장·정비가 있는 급변일이 있어야 함"
+    # 급변일에 고장·정비가 겹치는지는 시드마다 다름 [v0.7.3: T = 0 으로 seed 42 에서는 안 겹침]
+    #   -> seed 42 부터 겹치는 시드를 찾아, 그런 날은 모두 '고장·정비'를 단서로 적는지 확인
+    for seed in (42, 7, 123, 1, 2, 3, 4, 5):
+        sd = summary["sudden"] if seed == 42 else data.summarize(data.run("Normal", 3, seed, "FCFS"))["sudden"]
+        down = sd[sd["Down / Maintenance (h)"] >= 1]
+        if not down.empty:
+            break
+    assert not down.empty, "시드 8개 중 고장·정비가 있는 급변일이 하나는 있어야 함"
     assert down["Check first"].str.contains("Down / Maintenance").all()
 
 

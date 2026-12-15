@@ -20,14 +20,16 @@ from src.model.simulation import VPPSimulation
 #   λ 가 작아(주 약 8건) 단일 run 변동이 커서 리드타임·판당 개수는 범위를 넓게 둠
 #   v0.6.0 범위: printer_rho 0.42~0.49 · JA 0.015~0.035 · 후가공 0.76~0.83 · 검사 0.12~0.17 · 배치 3.8~4.5
 #   · 출력 8.3~9.2h · 리드타임 24~32 근무h · 재출력 0.03~0.05
+#   [v0.7.3] T 8h -> 0h, λ 8.12. 10회 반복 평균 (calibrate): ρ 0.797 · JA 0.066 · 후가공 0.242 · 검사 0.046 · 판당 1.51
+#            · 출력 37.9h · 리드타임 37.1 근무h. v0.7.0 범위: JA 0.045–0.07 · 판당 1.6–2.2 · 출력 42–51h · 리드타임 36–56
 EXPECTED_NORMAL = {
     "printer_rho": (0.75, 0.85),
-    "util_job_assignment_workers": (0.045, 0.07),
+    "util_job_assignment_workers": (0.05, 0.085),
     "util_post_process_workers": (0.21, 0.28),
     "util_quality_inspectors": (0.035, 0.06),
-    "mean_batch_size": (1.6, 2.2),
-    "mean_build_time_h": (42.0, 51.0),
-    "lead_work_h_mean": (36.0, 56.0),
+    "mean_batch_size": (1.3, 1.75),
+    "mean_build_time_h": (33.0, 43.0),
+    "lead_work_h_mean": (28.0, 48.0),
     "rework_share_printed": (0.045, 0.08),
 }
 

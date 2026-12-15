@@ -1,5 +1,66 @@
 # Changelog
 
+## v0.7.3 - 2026.12.16
+
+v0.7 마무리: 판 확정 대기 T 를 8h 에서 0h 로 바꾸고 λ · 용량 재보정, With Limits 상한을 지금 물량으로 다시 정하고,
+운영 추천안 프리셋 **Recommended** 추가. 실험 결과 · 문서 숫자를 모두 새 기본값으로 다시 냄.
+
+### Changed
+- 판 확정 대기 `BATCH_MAX_WAIT_TIME` 8h → **0h**: 프린터가 비면 그때까지 모인 판을 바로 올림 (채움률 70% 에 닿으면 바로 확정은 그대로).
+  8h 는 출력이 4–9h 이던 때 정한 값. 출력이 수십 시간인 지금은 기다리는 동안 프린터만 놀고 얻는 것이 없음 (아래 Results).
+  고정 설정 테스트(`LEGACY_SMALL_PARTS`)는 8h 그대로
+- 재보정 (`python -m src.experiments.calibrate`, 프린터 ρ 80 / 92 / 97% 기준):
+  λ 8.24 / 9.72 / 10.42 → **8.12 / 9.63 / 10.48** 건/주, 프린터 유효 처리용량 271.1 → **271.8** h/주.
+  빈 공장 리드타임 근무 10.7h(중앙) · 28.1h(90%) → 긴급 납기 여유 Tri(2,3,5) 근무일은 그대로
+- With Limits 상한: 예비 판 1 · WIP 225 · 선반 40 / 45 → **예비 판 1 · WIP 20 · 세척기 선반 8 · UV기 선반 8부품**
+  (예전 값은 주 630건 소형 부품 물량 기준이라 지금 물량에서는 한 번도 걸리지 않았음)
+- `src/experiments/queue_limits.py`: 조사 범위를 지금 물량에 맞춤(WIP 10–40, 선반 2–12), 시드 3개 × 4주 → 같은 시드 10회 × 40주,
+  `--jobs 2` 기본, 추천 규칙 `suggest` 출력 (느슨한 값부터 조여 가며 Normal · Stress 모두 리드타임 +2% · 납기 −1%p 안을 지키는 마지막 값)
+- 대시보드 · MES 콘솔: 시나리오를 바꾸면 프린터 규칙 선택의 처음 값이 그 프리셋의 규칙(Recommended = URGENT_FIRST)이 됨.
+  예전에는 화면의 규칙 선택이 프리셋 값을 덮어씀. 상한 입력의 처음 값은 `scenarios.LIMITS` 를 따름
+- MES 콘솔 Run 화면 03 Printing: 출력시간 계산에 쓰이지 않는 "Time per layer"(v0.7.0 부터 height 모드 전용) 대신
+  "Recoat time per layer" · "Laser scan speed" 입력
+- MES 콘솔 Plates 화면 확정 규칙 문구: T = 0 이면 "or wait ≥ 0 h" 대신 "or as soon as a printer is free"
+- Cross Help 프리셋 설명: 지금 병목은 프린터라 결과가 기본과 거의 같은 비교용 프리셋임을 적음
+- `parameters.py` 주석: 카탈로그 resin 설명 · 판 평균 출력시간(약 38h) · 밤 · 주말 대기 숫자를 지금 동작에 맞게 고침
+- `tests/test_regression.py` 범위를 새 기본값에 맞춤 (작업배정 가동률 · 판당 부품 · 출력시간 · 리드타임)
+
+### Added
+- 프리셋 **Recommended** = Normal + 프린터 순서 규칙 URGENT_FIRST.
+  `python main.py --preset "Recommended"`, 대시보드 · MES 콘솔 Scenario 에서 선택
+- `src/experiments/recommended.py`: 기본값 · With Limits 상한 · Recommended · Recommended + 긴급끼리 판(4h / 바로) ·
+  Recommended + 토요일 근무를 같은 시드로 비교 → `outputs/recommended.csv`. `--configs` 로 일부만 실행
+- `src/experiments/batch_wait.py`: 판 확정 대기 T = 0 / 2 / 4 / 8 / 16h 비교 → `outputs/batch_wait.csv`
+
+### Results (30회 × 100주)
+- 판 확정 대기 T (`batch_wait`): 납기 Normal 74.5 / 73.1 / 71.4 / 66.2 / 56.9% (T = 0 / 2 / 4 / 8 / 16h),
+  Stress 29.8 / 29.0 / 29.6 / 27.4 / 24.3%, 판당 부품 Normal 1.5 → 2.2개. T = 0 이 가장 좋음
+- 새 기본값 Normal: 프린터 ρ 80%, 후공정 작업자 24%, 리드타임 36 근무h (달력 6.4일), 납기 74.5%, 긴급 43.5%
+- Recommended (`recommended`): 납기 전체 Normal 74.5 → 75.0%, Stress 29.8 → 29.8% / 긴급 43.5 → 52.4%, 10.8 → 17.8% /
+  일반 77.9 → 77.6%, 31.9 → 31.2%. 일반 주문 손해 없이 긴급만 좋아짐
+- 긴급끼리 판은 Recommended 에 넣지 않음 (비교용): 긴급은 더 오르지만(4h: 58.3% · 40.1%, 바로: 70.3% · 51.3%)
+  일반 주문 납기가 Normal 약 6%p, Stress 약 11%p 떨어짐
+- With Limits 상한은 Recommended 에 넣지 않음: WIP 상한의 접수 대기 줄이 도착 순서(FIFO)라 Stress 에서 긴급 주문이 일반 주문 뒤에 묶임.
+  상한만 켜면 Normal 은 같고(74.5%) Stress 는 26.5% (−3.3%p)
+- With Limits 선반: 규칙상 2부품까지 통과하지만 2부품은 판 1장 정도라 8부품으로 둠 (선반이 차는 일 Normal 주 0.003회, Stress 0.05회)
+- Recommended + 토요일 근무 (비교용): 납기 Normal 86.4% · Stress 56.2%, 긴급 67.3% · 37.8%
+  (토요일 근무만 켜면 86.5% · 55.9%, 긴급 61.4% · 28.7% → 함께 쓰면 전체는 같고 긴급이 더 좋아짐)
+- 다시 낸 실험: 인원 비교 (6개 구성 모두 Normal 약 74%, Stress 약 30% — 병목은 프린터),
+  긴급 규칙 (URGENT_FIRST · 섞음이 일반 손해 없이 긴급 43.5 → 52.4%), 밤 · 주말 (대기 주 22.6h, 토요일 근무 시 납기 86.5% · 55.9%)
+
+### Removed
+- `results/regression_30reps.json` (v0.0.2 결과, 어디에서도 쓰지 않음)
+
+### Docs
+- README: 모델 요약 · 결과 숫자를 새 기본값으로, 판 확정 대기 비교 · 프리셋 · Recommended 비교표 추가.
+  `outputs/` 근거표 · 정리본을 v0.7.3 값으로 다시 씀 (git 밖)
+- 한계 기록: 셋업(판 올리기)을 퇴근 직전에 시작하면 사람 없이 셋업이 끝남 (판의 약 14%)
+
+### Tests
+- 새 테스트 `tests/test_recommended.py` (Recommended 구성 · 기본값 유지 · 화면 규칙 · 실험 스크립트 · 기본 T = 0 · 추천 규칙)
+- `test_scenarios`: With Limits 상한 (1, 20, 8, 8)
+- `test_sudden_changes`: 고장 단서 테스트가 고장 난 날이 있는 시드를 찾아 씀 (T 를 바꾸면 시드 42 에 고장 날이 없어짐)
+
 ## v0.7.2 - 2026.12.16
 
 밤 · 주말에 프린터가 판을 못 올려 노는 시간을 재는 실험 추가. 모델 동작 · 기본값은 그대로.

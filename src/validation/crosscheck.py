@@ -23,6 +23,7 @@ from src.analysis.kpi import kpis, measure_start
 from src.model.order_source import size_factor
 from src.resources.resources import role_of, worker_speed
 from src.utils.random_utils import mean, std
+from src.utils.calendar import make_due_calendar
 from src.validation.invariants import check
 from src.validation.locations import DOOR, amr_tasks, order_jumps, room_of, worker_jumps, worker_tasks
 
@@ -218,8 +219,9 @@ def cross_checks(res):
         rows.append(_count("주문 도착 수 (λ x 기간)", cfg.arrival_rate_per_week * weeks, len(arrived), "건"))
         rows.append(_rate("긴급 주문 비율", cfg.URGENT_PROBABILITY, sum(o.is_urgent for o in arrived), len(arrived)))
         for urgent, key, label in ((False, "DUE_DATE_SLACK_NORMAL", "일반"), (True, "DUE_DATE_SLACK_URGENT", "긴급")):
-            slack = [cal.work_hours(o.arrival_time, o.due_date) for o in arrived if o.is_urgent == urgent]
-            rows.append(_mean_time(f"납기 여유 평균 ({label}, 근무시간)", getattr(cfg, key), slack, unit="h"))
+            dcal = make_due_calendar(cfg, cal)                     # [v0.7.2] 납기 달력 (고객 영업일)
+            slack = [dcal.work_hours(o.arrival_time, o.due_date) for o in arrived if o.is_urgent == urgent]
+            rows.append(_mean_time(f"납기 여유 평균 ({label}, 영업시간)", getattr(cfg, key), slack, unit="h"))
 
     # 2. 불량 · 재출력
     rows.append(_rate("검사 불량률", cfg.INSPECTION_FAILURE_RATE, cnt["INSPECTION_FAILED"], cnt["INSPECTION_END"]))

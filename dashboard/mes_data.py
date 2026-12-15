@@ -44,8 +44,8 @@ RUN_SECTIONS = (
         dict(key="URGENT_PROBABILITY", label="Urgent order share", kind="float", min=0.0, max=1.0, step=0.01),
         dict(key="PART_CATALOG", label="Part mix (share of orders by part type)", kind="shares",
              help="Part sizes per type are fixed in config/parameters.py (PART_CATALOG); here you change the mix"),
-        dict(key="DUE_DATE_SLACK_NORMAL", label="Due-date slack, normal (working h)", kind="tri", min=0.0),
-        dict(key="DUE_DATE_SLACK_URGENT", label="Due-date slack, urgent (working h)", kind="tri", min=0.0),
+        dict(key="DUE_DATE_SLACK_NORMAL", label="Due-date slack, normal (business h, Mon–Fri 9–18)", kind="tri", min=0.0),
+        dict(key="DUE_DATE_SLACK_URGENT", label="Due-date slack, urgent (business h, Mon–Fri 9–18)", kind="tri", min=0.0),
     )),
     ("02 Production planning", "Job assignment and build-plate (batch) forming", (
         dict(key="JOB_ASSIGNMENT_WORKER_COUNT", label="Job assignment workers", kind="int", min=1, max=20),

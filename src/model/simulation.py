@@ -49,7 +49,7 @@ from src.model.order_source import (check_orders_for_config, estimate_build_time
                                      sample_part_geometry, size_factor)
 from src.resources.resources import FactoryResources, worker_home, worker_speed
 from src.scheduler import dispatch
-from src.utils.calendar import make_calendar
+from src.utils.calendar import make_calendar, make_due_calendar
 from src.utils.packing import fits as plate_fits
 from src.utils.random_utils import make_streams, sample
 
@@ -91,6 +91,7 @@ class VPPSimulation:
         self.env = simpy.Environment()
         self.rng = make_streams(cfg.RANDOM_SEED)
         self.cal = make_calendar(cfg)
+        self.due_cal = make_due_calendar(cfg, self.cal)      # [v0.7.2] 납기는 고객 영업일 달력으로 셈
         self.res = FactoryResources(self.env, cfg, self.rng["failure"])
         self.log = EventLog(verbose, keep_events)
         self.printer_only = printer_only
@@ -564,7 +565,7 @@ class VPPSimulation:
         while True:
             yield from self.cal.delay(self.env, rng.exponential(mean_iat))
             idx += 1
-            o = random_order(idx, self.env.now, self.cfg, rng, self.cal)
+            o = random_order(idx, self.env.now, self.cfg, rng, self.due_cal)
             self.orders.append(o)
             self.env.process(self._order_flow(o))
 

@@ -129,3 +129,16 @@ def make_calendar(cfg):
     if cfg.USE_WORK_CALENDAR:
         return WorkCalendar(cfg.WORK_DAYS, cfg.WORK_WINDOWS)
     return AlwaysOpen()
+
+
+def make_due_calendar(cfg, cal):
+    """
+    납기 여유를 세는 달력 [v0.7.2]. DUE_DATE_CALENDAR (고객 영업일) 이 있으면 그 달력, 없으면 공장 근무 달력 cal.
+    시뮬 시계(t=0 = 월요일 공장 첫 근무 시작)를 같이 쓰도록 요일·시각 기준(offset)은 공장 달력에 맞춤.
+    """
+    dc = getattr(cfg, "DUE_DATE_CALENDAR", None)
+    if dc is None or not cfg.USE_WORK_CALENDAR:
+        return cal
+    due = WorkCalendar(dc["days"], dc["windows"])
+    due.offset = cal.offset
+    return due

@@ -152,7 +152,7 @@ def random_order(idx, now, cfg, rng, cal):
     난수 소비 순서 (순서를 바꾸면 결과 재현이 깨짐):
       PART_CATALOG 있음 : 부품 종류 -> 가로 -> 세로 -> 높이 -> 재료 -> 긴급 여부 -> 납기 여유 -> 수량  [2026-12-14]
       PART_CATALOG None : 면적 -> 높이 -> 재료 -> 긴급 여부 -> 납기 여유 -> 수량 (예전 방식)
-    납기 = 도착 후 '근무시간' slack 이 지난 시각 [공통7: 근무일 기준]
+    납기 = 도착 후 '근무시간' slack 이 지난 시각 [공통7: 근무일 기준]. cal = 납기 달력 (DUE_DATE_CALENDAR, v0.7.2)
     """
     width = depth = None
     product = "RANDOM"

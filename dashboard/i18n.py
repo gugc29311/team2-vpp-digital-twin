@@ -39,8 +39,8 @@ VERDICT_EN = {"OK": "OK", "참고": "Info", "확인 필요": "Check"}
 _CHECK_ITEMS = {
     "주문 도착 수 (λ x 기간)": "Order arrivals (λ × period)",
     "긴급 주문 비율": "Urgent order share",
-    "납기 여유 평균 (일반, 근무시간)": "Mean due-date slack (normal, working h)",
-    "납기 여유 평균 (긴급, 근무시간)": "Mean due-date slack (urgent, working h)",
+    "납기 여유 평균 (일반, 영업시간)": "Mean due-date slack (normal, business h)",
+    "납기 여유 평균 (긴급, 영업시간)": "Mean due-date slack (urgent, business h)",
     "검사 불량률": "Inspection failure rate",
     "출력 실패율": "Print failure rate",
     "불량마다 재출력": "Reprint for every defect",

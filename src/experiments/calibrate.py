@@ -93,7 +93,7 @@ def main():
     w, c = nl["work"], nl["cal"]
     print(f"no-load lead time ({nl['n']} orders): work h mean {w[0]:.1f} · p10 {w[1]:.1f} · p50 {w[2]:.1f} · "
           f"p90 {w[3]:.1f} · max {w[4]:.1f} | calendar h mean {c[0]:.1f} · p50 {c[1]:.1f} · p90 {c[2]:.1f}")
-    print(f"current due slack (work h): normal {base.DUE_DATE_SLACK_NORMAL} · urgent {base.DUE_DATE_SLACK_URGENT}",
+    print(f"current due slack (business h): normal {base.DUE_DATE_SLACK_NORMAL} · urgent {base.DUE_DATE_SLACK_URGENT}",
           flush=True)
     for n in a.printers or [base.VPP_PRINTER_COUNT]:
         cfg = base.replace(VPP_PRINTER_COUNT=n)

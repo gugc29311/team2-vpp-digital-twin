@@ -39,7 +39,7 @@ DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "
             "PART_CATALOG": None, "PART_TIME_SIZE_SCALING": None, "PLATE_PART_GAP_MM": None,
             # [v0.7.0] 없으면 예전 동작: 레진은 ORDER_MATERIALS, 셋업에 사람 없음, 통 교체 시간 없음
             "MATERIAL_FROM_CATALOG": False, "BUILD_SETUP_WORKER": None, "VAT_CHANGE_TIME": None,
-            "BATCH_CLOSE_WHEN_PRINTER_FREE": False}
+            "BATCH_CLOSE_WHEN_PRINTER_FREE": False, "DUE_DATE_CALENDAR": None}
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
 _STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
 _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
@@ -201,6 +201,13 @@ class SimConfig:
             for s, e in v["WORK_WINDOWS"]:
                 if not 0 <= s < e <= 24:
                     raise ValueError(f"WORK_WINDOWS 구간 오류: {(s, e)}")
+        dc = v["DUE_DATE_CALENDAR"]                                    # [v0.7.2]
+        if dc is not None:
+            if not isinstance(dc, dict) or not 1 <= int(dc.get("days", 0)) <= 7 or not dc.get("windows"):
+                raise ValueError("DUE_DATE_CALENDAR 는 None 또는 {'days': 1~7, 'windows': [(시작, 끝), ...]}")
+            for s, e in dc["windows"]:
+                if not 0 <= s < e <= 24:
+                    raise ValueError(f"DUE_DATE_CALENDAR 구간 오류: {(s, e)}")
 
     @staticmethod
     def _check_workers(v):

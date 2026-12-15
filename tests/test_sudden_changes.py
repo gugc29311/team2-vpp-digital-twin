@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""그래프 급변 -> 로그 확인 (교수 피드백 8): dashboard.data.sudden_changes / log_window."""
+"""그래프 급변 -> 로그 확인: dashboard.data.sudden_changes / log_window."""
 import pandas as pd
 import pytest
 
@@ -46,14 +46,16 @@ def test_text_is_english(summary):
 
 
 def test_log_window_stays_inside_the_day(res):
-    a, b = data.day_window(res, 4)
-    df, n = data.log_window(res, 4, ("MACHINE", "BATCH"))
+    # [v0.7.0] 출력 1회가 수십 시간이라 설비 상태가 하루 종일 안 바뀌는 날도 있음 -> 설비 이벤트가 있는 첫 날로 확인
+    day = next(d for d in range(2, 22) if not data.log_window(res, d, ("MACHINE",))[0].empty)
+    a, b = data.day_window(res, day)
+    df, n = data.log_window(res, day, ("MACHINE", "BATCH"))
     assert n >= len(df) > 0
     assert set(df.columns) == {"Time", "Event", "Entity", "Resource", "Process", "Detail"}
-    only_machine, _ = data.log_window(res, 4, ("MACHINE",))
+    only_machine, _ = data.log_window(res, day, ("MACHINE",))
     assert set(only_machine["Entity"].str.split().str[0]) == {"MACHINE"}
     assert not any(HANGUL.search(str(v)) for col in df for v in df[col])
-    assert (a, b) == (24.0 * 3 + data.measure_start(res), a + 24.0)
+    assert (a, b) == (24.0 * (day - 1) + data.measure_start(res), a + 24.0)
 
 
 def test_empty_daily_gives_empty_table(res):

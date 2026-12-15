@@ -57,6 +57,7 @@ _PROCESS = {
     "ADDED_TO_BATCH": "Batch Formation",
     "BATCH_CLOSED": "Batch Formation",
     "BUILD_PREPARATION": "VPP Build",          # 명세서 공정 목록에 별도 항목 없음 -> 출력 준비로 분류
+    "BUILD_SETUP": "VPP Build",                # [v0.7.0] 작업자가 프린터 셋업 (BUILD_SETUP_WORKER)
     "PRINTER": "VPP Build",                    # PRINTER_QUEUE_ENTER
     "VPP_BUILD": "VPP Build",
     "PRINT_FAILED": "VPP Build",

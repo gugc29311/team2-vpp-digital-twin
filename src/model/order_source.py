@@ -10,7 +10,7 @@
 CSV 필수 열: order_id, product_id, arrival_time, quantity, material, due_date, priority
 CSV 선택 열: area_mm2, height_mm  (면적 기준 배치 / height 출력시간 모드에서는 필수)
              required_process   (필요한 후공정, ';' 로 구분. 비우거나 ALL = 전체 후공정) [명세서 4절]
-  estimate_build_time(height_mm, cfg) : 주문 부품 1개의 예상 출력시간 [h] (Estimated Build Time, 명세서 4절)
+  estimate_build_time(height_mm, cfg, area_mm2) : 주문 부품 1개의 예상 출력시간 [h] (Estimated Build Time, 명세서 4절)
 """
 import csv
 import math
@@ -58,31 +58,60 @@ def load_orders(file_path):
     return sorted(orders, key=lambda o: o.arrival_time)
 
 
-def estimate_build_time(height_mm, cfg):
+def layers_of(height_mm, cfg):
+    """높이 -> 층수 (출력시간 계산 공통)."""
+    return math.ceil(round(height_mm / cfg.LAYER_THICKNESS_MM, 9))
+
+
+def scan_fill_ratio(cfg):
+    """층마다 실제로 굳히는 면적 비율 [v0.7.0]. None = 레진 충전률 평균 (레진 소모 계산과 같은 가정)."""
+    r = cfg.SCAN_FILL_RATIO
+    return float(r) if r is not None else mean(cfg.RESIN_FILL_RATIO)
+
+
+def scan_hours(parts, cfg):
     """
-    예상 출력시간 [h] = 부품 1개를 단독 출력한다고 볼 때 (명세서 4절 Estimated Build Time).
-      height 모드: 셋업 평균 + ceil(높이 / 층 두께) x 층당 시간 평균  (simulation._build_time 과 같은 식, 난수 없음)
+    레이저 스캔 총 시간 [h] [v0.7.0] — parts = [(바닥 면적 mm², 높이 mm)].
+    = Σ(면적 x 충전률 x 그 부품 층수) / (해칭 간격 x 스캔 속도). 부품은 자기 높이까지만 스캔됨. 난수 없음.
+    """
+    rate = float(cfg.HATCH_SPACING_MM) * float(cfg.SCAN_SPEED_MM_S)          # mm²/s
+    fill = scan_fill_ratio(cfg)
+    return sum(a * fill * layers_of(h, cfg) for a, h in parts if a and h) / rate / 3600.0
+
+
+def estimate_build_time(height_mm, cfg, area_mm2=None):
+    """
+    예상 출력시간 [h] = 부품 1개를 단독 출력한다고 볼 때 (명세서 4절 Estimated Build Time). 난수 없음(평균).
+      scan 모드  : 셋업 + 층수 x 리코팅 + 이 부품 레이저 스캔 [v0.7.0]
+      height 모드: 셋업 + ceil(높이 / 층 두께) x 층당 시간 (simulation._build_time 과 같은 식)
       fixed 모드 : VPP_BUILD_TIME 평균
-    실제 출력시간은 같은 배치의 최대 높이로 정해지므로 이 값 이상이 된다.
+    실제 출력시간은 같은 배치의 다른 부품(최대 높이, scan 모드는 면적 합)에 따라 이 값 이상이 된다.
     """
-    if cfg.VPP_BUILD_TIME_MODE == "fixed":
+    mode = cfg.VPP_BUILD_TIME_MODE
+    if mode == "fixed":
         return mean(cfg.VPP_BUILD_TIME)
     if height_mm is None:
         return None
-    layers = math.ceil(round(height_mm / cfg.LAYER_THICKNESS_MM, 9))
+    layers = layers_of(height_mm, cfg)
+    if mode == "scan":
+        if area_mm2 is None:
+            return None
+        return (mean(cfg.BUILD_SETUP_TIME) + layers * mean(cfg.RECOAT_TIME_PER_LAYER)
+                + scan_hours([(area_mm2, height_mm)], cfg))
     return mean(cfg.BUILD_SETUP_TIME) + layers * mean(cfg.TIME_PER_LAYER)
 
 
 def check_orders_for_config(orders, cfg):
     """설정이 요구하는 주문 속성이 CSV 에 있는지 확인 (실행 도중이 아니라 시작 전에 실패하도록)."""
-    need_area = cfg.BUILD_PLATE_AREA_MM2 is not None
-    need_height = cfg.VPP_BUILD_TIME_MODE == "height"
+    has_plate = cfg.BUILD_PLATE_AREA_MM2 is not None
+    need_height = cfg.VPP_BUILD_TIME_MODE in ("height", "scan")
+    need_area = has_plate or cfg.VPP_BUILD_TIME_MODE == "scan"            # [v0.7.0] scan 은 면적 필요
     for o in orders:
         if need_area and o.area_mm2 is None:
             raise ValueError(f"{o.order_id}: 면적 기준 배치를 쓰려면 area_mm2 필요")
         if need_height and o.height_mm is None:
             raise ValueError(f"{o.order_id}: height 출력시간 모드에는 height_mm 필요")
-        if need_area and o.area_mm2 > cfg.BUILD_PLATE_AREA_MM2:
+        if has_plate and o.area_mm2 > cfg.BUILD_PLATE_AREA_MM2:
             raise ValueError(f"{o.order_id}: 부품 면적 {o.area_mm2} > 플레이트 면적 {cfg.BUILD_PLATE_AREA_MM2}")
 
 
@@ -135,7 +164,9 @@ def random_order(idx, now, cfg, rng, cal):
         area = sample(cfg.ORDER_AREA_MM2, rng)
         height = sample(cfg.ORDER_HEIGHT_MM, rng)
     mats = list(cfg.ORDER_MATERIALS)
-    if len(mats) == 1:
+    if cfg.PART_CATALOG and cfg.MATERIAL_FROM_CATALOG:      # [v0.7.0] 레진 = 부품 종류의 resin (난수 안 씀 -> 순서 불변)
+        material = cfg.PART_CATALOG[product]["resin"]
+    elif len(mats) == 1:
         material = mats[0]
     else:
         probs = [cfg.ORDER_MATERIALS[m] for m in mats]

@@ -29,6 +29,8 @@ LOGIC_OVERRIDES = dict(
     DEFAULT_SCHEDULING_RULE="FCFS",
     # 2026-12-14 에 생긴 설정: 로직 테스트는 예전처럼 크기 배율 없이 고정 시간·CSV 크기로 손계산
     PART_CATALOG=None, PART_TIME_SIZE_SCALING=None,
+    # [v0.7.0] 생긴·바뀐 설정: 손계산은 예전 조건 (판 무한, 셋업에 사람 없음, 통 교체 없음)
+    SPARE_BUILD_PLATFORMS=None, BUILD_SETUP_WORKER=None, VAT_CHANGE_TIME=None, BATCH_CLOSE_WHEN_PRINTER_FREE=False,
 )
 
 
@@ -40,6 +42,10 @@ LEGACY_SMALL_PARTS = dict(
     SCENARIO_ARRIVAL_RATES={"Normal": 629.7, "High Demand": 723.4, "Stress": 764.5},
     DUE_DATE_SLACK_NORMAL=("tri", 16, 24, 40, "h"), DUE_DATE_SLACK_URGENT=("tri", 4, 8, 16, "h"),
     PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK=106.4,
+    VPP_BUILD_TIME_MODE="height", LAYER_THICKNESS_MM=0.05,   # [v0.7.0] 예전 출력시간 방식 고정
+    SPARE_BUILD_PLATFORMS=None, BUILD_SETUP_WORKER=None, VAT_CHANGE_TIME=None, PRINT_FAILURE_RATE=0.0,
+    BATCH_CLOSE_WHEN_PRINTER_FREE=False,
+    UV_CURING_TIME=("tri", 10, 15, 25, "min"),
 )
 
 

@@ -26,6 +26,7 @@ class Batch:
     print_end: Optional[float] = None
     urgent: bool = False                 # 긴급 전용 배치 (URGENT_BATCH_MAX_WAIT_TIME 사용 시)
     printer: Optional[str] = None        # 출력한 프린터 (P1, P2 …) — 장비 대별 KPI 용 기록
+    vat_change: bool = False             # [v0.7.0] 출력 전에 레진 통을 바꿨는지 (VAT_CHANGE_TIME)
 
     @property
     def closed(self):

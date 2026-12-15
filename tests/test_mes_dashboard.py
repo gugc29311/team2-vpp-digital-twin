@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """MES 콘솔 화면(dashboard/mes_app.py) 데이터 가공 검사 — 기존 로직(state_at)과 같은 숫자가 나오는지, 화면 글자가 영어인지."""
 import ast
+import math
 import json
 from pathlib import Path
 
@@ -70,8 +71,13 @@ def test_plate_capacity_and_build_time(res):
     assert cap["gap"] == cfg.PLATE_PART_GAP_MM == 5
     assert cap["grid"] == 17 * 17                       # 600 mm 판, 30 mm + 간격 5 mm -> 한 줄 (600-5)//35 = 17개
     assert cap["by_rule"] == 280                        # ceil(0.7 x 360000 / 900)
-    est, setup, layers, per_layer = M.build_time_estimate(cfg, 40)
+    hcfg = cfg.replace(VPP_BUILD_TIME_MODE="height", LAYER_THICKNESS_MM=0.05)
+    est, setup, layers, per_layer = M.build_time_estimate(hcfg, 40)
     assert layers == 800 and abs(est - (0.5 + 800 * 8 / 3600)) < 1e-9
+    if cfg.VPP_BUILD_TIME_MODE == "scan":                 # [v0.7.0] scan: 같은 판에 부품이 많을수록 길어짐
+        one = M.build_time_estimate(cfg, 40, [(900, 40)])[0]
+        full, _, layers2, _ = M.build_time_estimate(cfg, 40, [(900, 40)] * 280)
+        assert layers2 == math.ceil(40 / cfg.LAYER_THICKNESS_MM - 1e-9) and full > one
 
 
 def test_tables(res):

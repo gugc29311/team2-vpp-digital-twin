@@ -13,20 +13,22 @@ from src.model.config import SimConfig
 from src.model.simulation import VPPSimulation
 
 # KPI: (하한, 상한) — Normal, seed=42 단일 run
-# 2026-12-14: 부품을 실제 SLA 크기(PART_CATALOG)로 바꾸고 λ 를 '병목(후가공 작업자) 가동률 80%' 기준으로 재설정.
-#   seed 42: 프린터 ρ 0.452 · JA 0.024 · 후가공 0.783 · 검사 0.148 · 배치 4.13개 · 출력 8.76h · 리드타임 27.7 근무h
-#   30회 반복 평균: 후가공 0.801 · 프린터 ρ 0.462 · 리드타임 28.4 근무h (docs/VPP_가정값_변경_2026-12-14.md)
-#   예전 범위 (소형 부품, 프린터 ρ 80% 기준): printer_rho 0.77~0.83 · JA 0.55~0.61 · 후가공 0.44~0.49 · 검사 0.53~0.59
-#   · 배치 28.0~29.0개 · 출력 3.65~3.75h · 리드타임 8.3~9.4 근무h · 재출력 0.03~0.05
+# [v0.7.0] 출력시간 scan 식 · 레진 4종 · 판 확정(프린터가 빌 때) · λ 8.24 (프린터 ρ 80% 기준)로 재설정.
+#   seed 42: 프린터 ρ 0.797 · JA 0.058 · 후가공 0.247 · 검사 0.047 · 판당 1.87개 · 출력 45.9h · 리드타임 44.3 근무h
+#            · 재출력 0.061 · 납기 64.6% · 긴급 27.5%
+#   10회 반복 평균 (python -m src.experiments.calibrate): ρ 0.797 · 후가공 0.247 · 판당 1.90 · 출력 46.9h · 리드타임 46.0 근무h
+#   λ 가 작아(주 약 8건) 단일 run 변동이 커서 리드타임·판당 개수는 범위를 넓게 둠
+#   v0.6.0 범위: printer_rho 0.42~0.49 · JA 0.015~0.035 · 후가공 0.76~0.83 · 검사 0.12~0.17 · 배치 3.8~4.5
+#   · 출력 8.3~9.2h · 리드타임 24~32 근무h · 재출력 0.03~0.05
 EXPECTED_NORMAL = {
-    "printer_rho": (0.42, 0.49),
-    "util_job_assignment_workers": (0.015, 0.035),
-    "util_post_process_workers": (0.76, 0.83),
-    "util_quality_inspectors": (0.12, 0.17),
-    "mean_batch_size": (3.8, 4.5),
-    "mean_build_time_h": (8.3, 9.2),
-    "lead_work_h_mean": (24.0, 32.0),
-    "rework_share_printed": (0.03, 0.05),
+    "printer_rho": (0.75, 0.85),
+    "util_job_assignment_workers": (0.045, 0.07),
+    "util_post_process_workers": (0.21, 0.28),
+    "util_quality_inspectors": (0.035, 0.06),
+    "mean_batch_size": (1.6, 2.2),
+    "mean_build_time_h": (42.0, 51.0),
+    "lead_work_h_mean": (36.0, 56.0),
+    "rework_share_printed": (0.045, 0.08),
 }
 
 

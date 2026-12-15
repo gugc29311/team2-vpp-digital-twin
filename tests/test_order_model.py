@@ -100,13 +100,17 @@ def test_estimated_build_time_fixed_mode_and_set_on_receipt(logic_cfg):
 
 
 def test_estimated_build_time_not_above_actual_batch_time():
-    """실제 출력시간 = 배치 최대 높이 기준 -> 부품 단독 예상 이상 (가정값, 2주)."""
+    """실제 출력시간 >= 부품 단독 예상 (height: 최대 높이 부품과 같음, scan: 다른 부품 스캔만큼 더 김) (가정값, 2주)."""
     from src.model.config import SimConfig
     cfg = SimConfig.from_parameters().replace(ORDER_SOURCE="random", WARMUP_TIME=0, SIMULATION_TIME=2 * 168)
     res = VPPSimulation(cfg, keep_events=False).run()
     for b in res.batches:
         if b.build_time is not None:
-            assert max(p.order.estimated_build_time for p in b.parts) == pytest.approx(b.build_time)
+            est = max(p.order.estimated_build_time for p in b.parts)
+            if cfg.VPP_BUILD_TIME_MODE == "scan":     # [v0.7.0] 다른 부품 스캔이 더해져 단독 예상보다 길거나 같음
+                assert b.build_time >= est - 1e-9
+            else:
+                assert est == pytest.approx(b.build_time)
 
 
 # ---------------------------------------------------------------- Current State

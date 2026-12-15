@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-큐·버퍼 상한 검사 [교수 피드백: 큐에 limit].
+큐·버퍼 상한 검사.
   - 상한을 안 걸면 대상 수가 상한을 넘고 (= 테스트가 실제로 무언가를 막고 있음), 걸면 넘지 않음
     대상: 사용 중인 빌드 플랫폼 · 공장 투입 주문(WIP) · 세척기/UV기 앞 선반 위 부품
   - 상한을 걸어도 교착 없이 계속 생산되고 불변식 위반 0
@@ -20,9 +20,10 @@ _cache = {}
 
 
 def run(**kw):
+    # kw 가 BASE(LEGACY_SMALL_PARTS 포함)와 같은 키를 덮어쓸 수 있게 dict 로 합침 [v0.7.0]
     key = tuple(sorted(kw.items()))
     if key not in _cache:
-        _cache[key] = VPPSimulation(SimConfig.from_parameters().replace(**BASE, **kw)).run()
+        _cache[key] = VPPSimulation(SimConfig.from_parameters().replace(**{**BASE, **kw})).run()
     return _cache[key]
 
 

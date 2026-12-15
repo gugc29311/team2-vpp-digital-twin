@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-설정값 <-> 관측값 교차 검증 [회의 피드백: 입력값이 결과에 제대로 반영되는지].
+설정값 <-> 관측값 교차 검증.
 
   cross_checks(res) -> [{항목, 설정, 관측, n, 판정, 기준}]
       판정: "OK" (허용 범위 안) / "확인 필요" (범위 밖 — 로직 또는 표본 크기 점검) / "참고" (판정 기준 없음)
@@ -38,6 +38,10 @@ def _peak(intervals):
         cur += d
         peak = max(peak, cur)
     return peak
+
+
+def mean_or_nan(xs):
+    return sum(xs) / len(xs) if xs else float("nan")
 
 
 def _first_times(res, event):
@@ -290,7 +294,16 @@ def cross_checks(res):
         rows.append(_row("면적 조건 확정 배치 >= 채움률", f">= {need:,.0f} mm²",
                          f"최소 {min((b.total_area for b in area), default=float('nan')):,.0f} mm²", len(area),
                          "OK" if bad == 0 else "확인 필요", "모든 AREA 배치"))
-    if cfg.BATCH_MAX_WAIT_TIME is not None and cfg.URGENT_BATCH_MAX_WAIT_TIME is None:
+    if cfg.BATCH_MAX_WAIT_TIME is not None and cfg.URGENT_BATCH_MAX_WAIT_TIME is None \
+            and cfg.BATCH_CLOSE_WHEN_PRINTER_FREE:
+        # [v0.7.0] T 가 지나도 빈 프린터가 없으면 계속 채움 -> TIME 확정은 T 이상 기다린 뒤에만
+        T = mean(cfg.BATCH_MAX_WAIT_TIME)
+        timed = [cal.work_hours(b.created_time, b.closed_time) for b in bs if b.trigger == "TIME"]
+        short = [w for w in timed if w < T - 1e-3]
+        rows.append(_row("시간 조건: TIME 확정은 T 이후 (빈 프린터가 생길 때)", f"T = {T:.1f}h (근무) 이상",
+                         f"TIME 확정 {len(timed)}개 · T 전 확정 {len(short)}개 · 평균 {mean_or_nan(timed):.1f}h",
+                         len(bs), "OK" if not short else "확인 필요", "T 전에 시간 조건으로 닫힌 배치 없음"))
+    elif cfg.BATCH_MAX_WAIT_TIME is not None and cfg.URGENT_BATCH_MAX_WAIT_TIME is None:
         T = mean(cfg.BATCH_MAX_WAIT_TIME)
         timed = [cal.work_hours(b.created_time, b.closed_time) for b in bs if b.trigger == "TIME"]
         early = [w for w in [cal.work_hours(b.created_time, b.closed_time) for b in bs] if w > T + 1e-3]

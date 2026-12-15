@@ -273,6 +273,7 @@ def kpis(res):
     k["mean_batch_size"] = float(np.mean([b.n_parts for b in bs])) if bs else nan
     k["mean_build_time_h"] = float(np.mean([b.build_time for b in bs if b.build_time])) if bs else nan
     k["batch_trigger_area_share"] = float(np.mean([b.trigger == "AREA" for b in bs])) if bs else nan
+    k["vat_changes_per_week"] = sum(1 for b in bs if getattr(b, "vat_change", False)) / weeks if weeks else nan   # [v0.7.0]
 
     # 주문 리드타임 · 납기
     done = [o for o in res.orders if o.arrival_time >= t0 and o.completed_time is not None]

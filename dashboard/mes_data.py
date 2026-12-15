@@ -6,7 +6,7 @@ MES 콘솔 화면(dashboard/mes_app.py)용 데이터 가공 (UI 없음). 기존 
   console_frames(res, times)                  현황 화면: 3D Replay 와 같은 시각마다 공정 흐름·KPI·납기 위험·이벤트
   orders_frame / batches_frame / plate_layout / plate_capacity   주문 · 일정 · 플레이트 배치 화면 표
 
-팀1(PBF) 시연 화면 구성을 참고해 VPP 공정에 맞게 바꿈. 화면 글자는 모두 영어 (교수 피드백, 기존 대시보드와 통일).
+화면 글자는 모두 영어 (기존 대시보드와 통일).
 """
 import math
 from bisect import bisect_right
@@ -19,9 +19,10 @@ from dashboard.i18n import fmt_time
 from src.analysis.event_schema import transport_route
 from src.utils.packing import pack
 from src.model.config import SimConfig
+from src.model.order_source import scan_hours
 from src.model.simulation import VPPSimulation
 
-# ------------------------------------------------------------------ 공정 단계 (팀1 화면의 01~06 구성)
+# ------------------------------------------------------------------ 공정 단계 (01~06)
 # (키, 화면 이름, 공정 목록) — 공정 이름은 event_schema.PROCESSES
 STAGES = (
     ("plan", "01 Order & plan", ("Order Reception", "Job Assignment", "Batch Formation")),
@@ -412,17 +413,25 @@ def dist_mean_hours(value):
     return mean * {"h": 1.0, "min": 1 / 60, "s": 1 / 3600}[unit]
 
 
-def build_time_estimate(cfg, max_height_mm):
-    """height 모드 출력시간 [h] = 셋업 + ceil(최대 높이 / 레이어 두께) x 레이어당 시간 (분포는 평균값)."""
+def build_time_estimate(cfg, max_height_mm, parts=()):
+    """
+    출력시간 [h] (분포는 평균값) -> (총, 셋업, 층수, 층당 평균 [h]).
+      height 모드: 셋업 + ceil(최대 높이 / 레이어 두께) x 레이어당 시간
+      scan 모드  : 셋업 + 층수 x 리코팅 + 레이저 스캔 (parts = [(바닥 면적 mm², 높이 mm)]) [v0.7.0]
+    """
     setup = dist_mean_hours(cfg.BUILD_SETUP_TIME) or 0.0
-    per_layer = dist_mean_hours(cfg.TIME_PER_LAYER) or 0.0
     layers = math.ceil(max_height_mm / cfg.LAYER_THICKNESS_MM - 1e-9) if max_height_mm else 0
+    if cfg.VPP_BUILD_TIME_MODE == "scan":
+        scan = scan_hours(list(parts), cfg)
+        per_layer = (dist_mean_hours(cfg.RECOAT_TIME_PER_LAYER) or 0.0) + (scan / layers if layers else 0.0)
+    else:
+        per_layer = dist_mean_hours(cfg.TIME_PER_LAYER) or 0.0
     return setup + layers * per_layer, setup, layers, per_layer
 
 
 def plate_capacity(cfg, width_mm, depth_mm, height_mm, gap=None):
     """
-    같은 부품만 올릴 때 플레이트 1장 기준 (팀1 '판 배치' 계산과 같은 질문을 VPP 모델 규칙으로):
+    같은 부품만 올릴 때 플레이트 1장 기준 (VPP 모델 규칙으로):
       grid     : 격자로 실제 놓을 수 있는 개수 (간격 gap, 회전 중 더 많은 쪽)
       by_rule  : 모델 배치 규칙 (면적 합이 플레이트 x 채움률 S 에 도달하면 확정) 으로 묶이는 개수
       build_h  : 한 장 출력시간 [h] (높이로 결정 — 개수와 무관)
@@ -439,8 +448,8 @@ def plate_capacity(cfg, width_mm, depth_mm, height_mm, gap=None):
     area = width_mm * depth_mm
     fill = cfg.BATCH_FILL_RATIO
     by_rule = math.ceil(fill * cfg.BUILD_PLATE_AREA_MM2 / area - 1e-9) if fill else grid
-    build_h, setup, layers, per_layer = build_time_estimate(cfg, height_mm)
     n = min(grid, by_rule) if grid else 0
+    build_h, setup, layers, per_layer = build_time_estimate(cfg, height_mm, [(area, height_mm)] * max(n, 1))
     return {"side": side, "grid": grid, "by_rule": by_rule, "per_plate": n, "build_h": build_h, "setup_h": setup,
             "layers": layers, "per_layer_s": per_layer * 3600, "per_part_h": build_h / n if n else None,
             "fill_at_n": n * area / cfg.BUILD_PLATE_AREA_MM2 if n else 0.0, "gap": gap}
@@ -467,7 +476,7 @@ def _grid(W, D, w, d, gap):
 
 def catalog_fit_table(cfg, printer_types):
     """
-    부품 종류별 '대표 크기 1개'가 기종별 플레이트 1장에 몇 개 올라가는지 (팀1 '기종별 판 배치' 표의 VPP 버전).
+    부품 종류별 '대표 크기 1개'가 기종별 플레이트 1장에 몇 개 올라가는지.
       printer_types = [(이름, 가로, 세로, 높이, 추정 여부)] — layout.json equipment_types 의 build_mm
       'too big' = 높이 또는 바닥이 조형 범위를 넘음. 출력시간 = 셋업 + 층수 × 층당 시간 (모든 기종 같은 층당 시간 가정)
     """
@@ -475,12 +484,13 @@ def catalog_fit_table(cfg, printer_types):
     rows = []
     for key, spec in (cfg.PART_CATALOG or {}).items():
         w, d, h = (_typical(spec[k]) for k in ("width_mm", "depth_mm", "height_mm"))
-        build_h = build_time_estimate(cfg, h)[0]
         row = {"Part type": spec["name"], "Share": spec["share"], "Typical size (mm)": f"{w:.0f} × {d:.0f} × {h:.0f}",
                "Resin": spec.get("resin", "")}
         for name, W, D, H, est in printer_types:
             n = _grid(W, D, w, d, gap) if h <= H else 0
             row[name] = n if n else "too big"
+        n0 = row[printer_types[0][0]]                              # 첫 기종(SL-600) 한 판에 들어가는 개수
+        build_h = build_time_estimate(cfg, h, [(w * d, h)] * (n0 if isinstance(n0, int) else 1))[0]
         row["Build time (h)"] = round(build_h, 1)
         row["Hours per part (SL-600, full plate)"] = round(build_h / row[printer_types[0][0]], 2) \
             if isinstance(row[printer_types[0][0]], int) else None

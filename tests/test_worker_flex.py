@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-작업자 유연화 [교수 피드백 7: 사람 수·속도·위치를 고정하지 말 것].
+작업자 유연화.
   - 기본값(WORKER_HOME 기본 · WORKER_OVERRIDES 없음) = 기존 모델과 이벤트 로그까지 같음
   - 사람별 시작 위치 · 속도 배율이 실제 이동시간·위치에 반영됨 (교차 검증 · 순간이동 0건)
   - 잘못된 설정은 실행 전에 오류
@@ -179,7 +179,7 @@ def test_dedicated_mode_ignores_skills():
     assert res.help_log == []
 
 
-# ---------------- Pooled: 역할 소속 없이, 할 줄 아는 사람 누구나 [교수 피드백 7 '적재적소']
+# ---------------- Pooled: 역할 소속 없이, 할 줄 아는 사람 누구나
 ALL_SKILLS = ["job_assignment_workers", "post_process_workers", "quality_inspectors"]
 
 

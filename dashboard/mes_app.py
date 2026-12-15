@@ -677,7 +677,8 @@ def page_plates():
     st.markdown(kpi_tiles([
         ("Build plate", f"{side:.0f} × {side:.0f} mm", f"{plate:,.0f} mm² (model setting)", ""),
         ("Close rule", f"fill ≥ {cfg.BATCH_FILL_RATIO:.0%}" if cfg.BATCH_FILL_RATIO else "–",
-         f"or wait ≥ {fmt_value(cfg.BATCH_MAX_WAIT_TIME).split(' (')[0]}", ""),
+         f"or wait ≥ {fmt_value(cfg.BATCH_MAX_WAIT_TIME).split(' (')[0]}"
+         + (" and a printer is free" if cfg.BATCH_CLOSE_WHEN_PRINTER_FREE else ""), ""),
         ("Plates", f"{len(batches):,}", "formed in this run", ""),
         ("Mean parts / plate", num(sum(b.n_parts for b in batches) / len(batches), "", 1), "", ""),
         ("Mean fill", pct(sum(b.total_area for b in batches) / plate / len(batches)), "footprint area / plate", ""),
@@ -714,7 +715,8 @@ def page_plates():
             note(f"Area-only rule is on (fit check off), so this drawing is an illustration with a {gap:g} mm gap."
                  + (f" <b>{unplaced} part(s) do not fit physically.</b>" if unplaced else ""))
     with right:
-        est, setup, layers, per_layer = M.build_time_estimate(cfg, b.max_height or 0)
+        est, setup, layers, per_layer = M.build_time_estimate(cfg, b.max_height or 0,
+                                                              [(p.area_mm2, p.height_mm) for p in b.parts])
         st.markdown(f"#### {bid}")
         st.markdown(kpi_tiles([
             ("Parts", f"{b.n_parts}", f"{len(set(p.order.order_id for p in b.parts))} orders", ""),
@@ -726,6 +728,10 @@ def page_plates():
             note(f"Build time = setup {setup:.2f} h + ⌈{b.max_height:.1f} mm ÷ {cfg.LAYER_THICKNESS_MM:g} mm⌉ = {layers:,} layers "
                  f"× {per_layer * 3600:g} s = <b>{est:.2f} h</b> (VPP cures a whole layer at once, so the number of parts "
                  "does not change it — only the tallest part does).")
+        elif cfg.VPP_BUILD_TIME_MODE == "scan":
+            note(f"Build time = setup {setup:.2f} h + {layers:,} layers × (recoat + laser scan) "
+                 f"≈ {per_layer * 3600:.0f} s per layer = <b>{est:.1f} h</b>. The laser draws each part's cross-section, "
+                 "so more parts on the plate means a longer build; the tallest part sets the number of layers.")
         note(f"Printer {b.printer or '–'} · opened {fmt_time(b.created_time)} · closed "
              f"{fmt_time(b.closed_time) if b.closed_time is not None else '–'} "
              f"({ {'AREA': 'fill ratio reached', 'TIME': 'max wait reached', 'OVERFLOW': 'next part did not fit'}.get(b.trigger, 'open') })"

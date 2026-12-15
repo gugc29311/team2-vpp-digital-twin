@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""대시보드 화면 글자가 모두 영어인지 (교수 피드백). 코드 주석·docstring 의 한글은 대상 아님."""
+"""대시보드 화면 글자가 모두 영어인지. 코드 주석·docstring 의 한글은 대상 아님."""
 import ast
 import json
 import re

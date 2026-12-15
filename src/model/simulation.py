@@ -45,7 +45,7 @@ from src.analysis.event_schema import (TRANSPORT_ROUTES, VIRTUAL_LOCATION, order
 from src.entities.batch import Batch
 from src.entities.order import make_parts
 from src.model.config import SimConfig
-from src.model.order_source import (check_orders_for_config, estimate_build_time, load_orders, random_order,
+from src.model.order_source import (check_orders_for_config, estimate_build_time, load_orders, random_order, scan_hours,
                                      sample_part_geometry, size_factor)
 from src.resources.resources import FactoryResources, worker_home, worker_speed
 from src.scheduler import dispatch
@@ -98,6 +98,8 @@ class VPPSimulation:
         self.batches = []
         self.open_batches = {}            # 재료(또는 "ALL") -> 형성 중 배치
         self._batch_seq = 0
+        self._expired = []                # [v0.7.0] T 가 지났지만 빈 프린터가 없어 열어 둔 배치 (지난 순서)
+        self._pending_builds = 0          # [v0.7.0] 확정됐지만 아직 프린터 자리를 못 받은 배치 수 (준비·대기 중)
         self._request_seq = 0             # FCFS 우선순위 = 프린터 요청 순번
         self._n_done = 0
         self.resin_log = []
@@ -110,7 +112,7 @@ class VPPSimulation:
         self._ps_cache = {}               # (대상 종류, 이벤트, 공정) -> (공정, 상태) — 주문 Current State 갱신용
         # 이동: 작업자·AMR 의 현재 위치 ("방" = 작업 위치, "방:door" = 그 방 문 앞 복도)
         self.walking = cfg.MOVE_TIME_MODE == "distance"
-        # 시작 위치 = 사람별 설정 (WORKER_OVERRIDES) > 역할 기본값 (WORKER_HOME) [교수 피드백 7]
+        # 시작 위치 = 사람별 설정 (WORKER_OVERRIDES) > 역할 기본값 (WORKER_HOME)
         self.worker_loc = {w: worker_home(cfg, w) for ids in self.res.workers.values() for w in ids}
         self.worker_home = dict(self.worker_loc)
         # 다기능 작업자 지원: 대기 중인 지원 요청 [역할, 이벤트, 작업 장소] (요청 순서) · 지원 기록
@@ -302,7 +304,7 @@ class VPPSimulation:
         """
         역할 res_name 의 작업자 1명 확보 -> (작업자, 자리 역할, 자리 요청).
           - 기본: 역할 대기열(FIFO)에서 자리를 받고, 빈 사람 중 dest 에 가장 가까운 사람
-          - 다기능 작업자 [교수 피드백 7]: 자리가 없어 기다려야 할 때, 이 역할을 지원할 수 있는 다른 역할 사람이
+          - 다기능 작업자: 자리가 없어 기다려야 할 때, 이 역할을 지원할 수 있는 다른 역할 사람이
             한가하면(자기 역할 대기열 비어 있음) 그 사람이 대신 맡음. 둘 중 먼저 되는 쪽 (비선점: 일을 끝까지 함)
           지원자가 설정되지 않은 역할은 기존 방식과 완전히 같음.
           - Pooled: 모든 일이 한 줄(먼저 온 순서)로 기다리고, 그 일을 할 줄 아는 빈 사람 중 가장 가까운 사람이 맡음.
@@ -497,15 +499,20 @@ class VPPSimulation:
             finally:
                 free.append(amr)
 
-    def _get_unit(self, pool_name, for_id=""):
+    def _get_unit(self, pool_name, for_id="", prefer=None):
         """
         설비 풀에서 지금 쓸 수 있는 설비 객체를 꺼낸다.
           - 캘린더 사용 시 적재는 근무시간에만 (밤에 반납된 설비라도 근무 시작까지 대기)
           - 꺼낸 설비가 고장·PM 도래면 그 설비는 정비 프로세스로 보내고 다른 설비를 다시 기다림 (비선점)
+          - prefer(설비) 가 True 인 설비가 지금 비어 있으면 그 설비를 먼저 꺼냄 [v0.7.0 같은 레진 프린터 우선, 통 교체 시간이 있을 때만]
         꺼낸 설비는 Waiting (작업에 배정됐지만 근무시간·작업자 대기) — for_id = 배정된 배치·로드 (이벤트 상세).
         """
         pool = self.res.pools[pool_name]
         while True:
+            if prefer is not None and len(pool.items) > 1:          # Store.get 은 맨 앞 설비를 바로 꺼냄
+                i = next((k for k, u in enumerate(pool.items) if prefer(u)), None)
+                if i:
+                    pool.items.insert(0, pool.items.pop(i))
             unit = yield pool.get()
             self._phase(unit, "Waiting", for_id)
             if self.cfg.USE_WORK_CALENDAR:
@@ -563,7 +570,7 @@ class VPPSimulation:
 
     def _order_flow(self, o):
         o.received_time = self.env.now
-        o.estimated_build_time = estimate_build_time(o.height_mm, self.cfg)   # 명세서 4절 Estimated Build Time
+        o.estimated_build_time = estimate_build_time(o.height_mm, self.cfg, o.area_mm2)   # 명세서 4절
         self._log(self.env.now, "ORDER", o.order_id, "ORDER_RECEIVED", "",
                   f"qty={o.quantity} material={o.material} due={o.due_date:.4f} priority={o.priority}", o)
         if self.wip_tokens is not None:                     # WIP 상한: 투입 자리를 받아야 작업 배정 시작
@@ -645,11 +652,31 @@ class VPPSimulation:
 
     def _batch_timer(self, b, wait_spec):
         yield from self.cal.delay(self.env, self._t(wait_spec))
-        if not b.closed:
+        if b.closed:
+            return
+        if self.cfg.BATCH_CLOSE_WHEN_PRINTER_FREE and not b.urgent:     # [v0.7.0] 빈 프린터가 생길 때까지 계속 채움
+            self._expired.append(b)
+            self._release_expired()
+        else:
             self._close_batch(b, "TIME")
+
+    def _printer_free(self):
+        """지금 확정하면 바로 받을 프린터 자리가 있는지 (쓰는 자리 + 이미 확정돼 자리를 기다리는 배치 < 대수)."""
+        r = self.res.vpp_printers
+        return len(r.users) + self._pending_builds < r.capacity
+
+    def _release_expired(self):
+        """T 가 지난 배치를 빈 프린터 수만큼 (T 가 먼저 지난 순서로) 확정."""
+        while self._expired and self._printer_free():
+            b = self._expired.pop(0)
+            if not b.closed:
+                self._close_batch(b, "TIME")
 
     def _close_batch(self, b, trigger):
         b.closed_time, b.trigger = self.env.now, trigger
+        self._pending_builds += 1
+        if b in self._expired:                   # T 가 지나 기다리다가 채움률·넘침으로 먼저 확정된 경우
+            self._expired.remove(b)
         for k, v in list(self.open_batches.items()):
             if v is b:
                 del self.open_batches[k]
@@ -661,12 +688,20 @@ class VPPSimulation:
     # 배치 공정
     # =====================================================
     def _build_time(self, b):
-        """(총 출력시간, 셋업 시간). 난수 추출 순서·합산식은 기존과 같음 (셋업 -> 층당 시간, 셋업 + 층수 x 층당)."""
+        """
+        (총 출력시간, 셋업 시간). 난수는 모드와 무관하게 셋업 1개 -> 층당 1개 (순서 불변, CRN 유지).
+          height: 셋업 + 층수 x 층당 시간
+          scan  : 셋업 + 층수 x 리코팅 + 레이저 스캔(부품 면적 x 충전률 x 그 부품 층수 합) [v0.7.0]
+        """
         c = self.cfg
         if c.VPP_BUILD_TIME_MODE == "fixed":
             return self._t(c.VPP_BUILD_TIME), 0.0
         layers = math.ceil(round(b.max_height / c.LAYER_THICKNESS_MM, 9))
         setup = self._t(c.BUILD_SETUP_TIME)
+        if c.VPP_BUILD_TIME_MODE == "scan":
+            recoat = self._t(c.RECOAT_TIME_PER_LAYER)
+            scan = scan_hours([(p.area_mm2, p.height_mm) for p in b.parts], c)
+            return setup + layers * recoat + scan, setup
         return setup + layers * self._t(c.TIME_PER_LAYER), setup
 
     def _priority(self, b):
@@ -687,10 +722,30 @@ class VPPSimulation:
         # _release_printer 가 들고 있다가 반납 (그동안 프린터 Blocked)
         req = self.res.vpp_printers.request(priority=self._priority(b))
         yield req
-        unit = yield from self._get_unit("vpp_printers", b.batch_id)
+        self._pending_builds -= 1
+        # 같은 레진 프린터 우선은 통 교체 시간이 있을 때만 (교체 비용이 없으면 예전처럼 풀 순서대로)
+        same_resin = (lambda u: u.resin == b.material) if c.VAT_CHANGE_TIME is not None else None
+        unit = yield from self._get_unit("vpp_printers", b.batch_id, prefer=same_resin)
+        # [v0.7.0] 레진 통 교체: 걸린 레진과 다르면 셋업에 교체 시간 추가 (처음 장착은 교체 없음)
+        if c.VAT_CHANGE_TIME is not None and unit.resin is not None and unit.resin != b.material \
+                and not self.printer_only:
+            extra = self._t(c.VAT_CHANGE_TIME)
+            b.build_time += extra
+            b.setup_time += extra
+            b.vat_change = True
+        unit.resin = b.material
+        # [v0.7.0] 셋업 담당자: 그 사람이 와서 셋업을 시작하는 순간 출력 시작 (그동안 프린터 Waiting).
+        #   사람은 셋업 시간(근무시간) 동안 점유. 프린터 쪽 출력시간·이벤트 순서는 예전과 같음
+        role = c.BUILD_SETUP_WORKER
+        if role is not None and b.setup_time > 0 and not self.printer_only and self.res.can_do(role):
+            started = env.event()
+            # ref=None: 셋업은 사람·설비 일 -> 주문 상태(출력 중)를 덮어쓰지 않음
+            env.process(self._work(role, [("BUILD_SETUP", b.setup_time)], "BATCH", b.batch_id, None, "VPP Build",
+                                   on_start=started.succeed))
+            yield started
         b.print_start, b.printer = env.now, unit.name
         self._log(env.now, "BATCH", b.batch_id, "VPP_BUILD_START", unit.name,
-                  f"build={b.build_time:.2f}h wait={env.now - t_req:.2f}h", b)
+                  f"build={b.build_time:.2f}h wait={env.now - t_req:.2f}h" + (" vat_change" if b.vat_change else ""), b)
         # 장비 상태: 셋업(Setup) -> 층 출력(Running). 출력 대기는 기존대로 한 번 (총 시간·이벤트 순서 불변),
         # Setup -> Running 경계는 구간 기록에 넣고, 이벤트 로그에는 기록 전용 프로세스가 남김.
         attended = c.USE_WORK_CALENDAR and not c.PRINTER_UNATTENDED
@@ -720,6 +775,7 @@ class VPPSimulation:
             env.process(self._release_printer(unit, req, b))
         else:
             self.res.vpp_printers.release(req)
+            self._release_expired()
         if self.printer_only:
             return
 
@@ -792,6 +848,7 @@ class VPPSimulation:
         self._phase(unit, "Idle", b.batch_id)
         self.res.printer_pool.put(unit)
         self.res.vpp_printers.release(req)
+        self._release_expired()
 
     def _reserve(self, name, b, n):
         """배치 b 가 버퍼(wash/uv) 선반 자리 n 개를 확보 (용량보다 많으면 용량만큼 — 교착 방지). 상한 없으면 바로 통과."""

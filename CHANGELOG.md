@@ -1,5 +1,69 @@
 # Changelog
 
+## v0.7.0 - 2026.12.16
+
+명세서(기업연계 캡스톤디자인 요구 명세서) 8절 Team 2 대조 검토에서 찾은 모델 값·설정 오류 수정.
+**기본 결과(λ 기준 · 병목 · 회귀 범위)가 바뀜** → 같은 버전 안에서 재보정 (`src/experiments/calibrate.py`).
+
+### Changed
+- 출력시간 방식 `VPP_BUILD_TIME_MODE = "scan"` (새로 추가, 기본값): 셋업 + 층수 × 리코팅 + 레이저 스캔
+  (Σ 부품 바닥 면적 × 충전률 × 그 부품 층수 ÷ (해칭 간격 × 스캔 속도)). SL-600 은 레이저 SLA 라 판에 부품이 많을수록 층당 시간이 늘어남
+  - 이유: 예전 `height` 방식(층당 8초 고정)은 판 1장을 약 1,460 g/h 로 출력 → 공개 600 mm급 SLA 75~180 g/h 보다 8~20배 빨랐음
+    (2026-12-16 `check_build_rate.py` 로 확인: 판당 13.0 kg · 8.9 h)
+  - 새 가정값 ⚠️: 층 0.05 → 0.1 mm, `RECOAT_TIME_PER_LAYER` 10 s, `SCAN_SPEED_MM_S` 3000, `HATCH_SPACING_MM` 0.1,
+    `SCAN_FILL_RATIO` None(= 레진 충전률 평균) → 약 130 g/h, 판 1장 평균 약 46h (재보정 후 Normal, 판당 약 1.9개)
+  - 같은 식을 쓰는 곳: `simulation._build_time`, `order_source.estimate_build_time`(주문 예상 출력시간), `mes_data.build_time_estimate`(화면)
+- 레진 4종 [명세서 8절 Resin compatibility]: `MATERIAL_FROM_CATALOG = True` → 주문 레진 = 부품 종류의 resin
+  (Clear · ABS-like · White · Tough). 같은 레진끼리만 한 판. 레진 추출에 난수를 쓰지 않아 주문 난수 순서는 그대로
+- 레진 통 교체 `VAT_CHANGE_TIME = 1 h` ⚠️: 프린터에 걸린 레진과 다른 배치를 출력할 때 셋업에 더해짐.
+  통 교체 시간이 있으면 빈 프린터 중 같은 레진 프린터를 먼저 씀 (`_get_unit(prefer=...)`, 명세서 6절 Machine Assignment). KPI `vat_changes_per_week`
+- 빌드 플랫폼 유한 `SPARE_BUILD_PLATFORMS` None → 1 ⚠️ [명세서 8절 Build Plate]
+- 출력 셋업 담당 `BUILD_SETUP_WORKER = "job_assignment_workers"` ⚠️ [명세서 8절 작업자 필요 여부]:
+  그 사람이 와서 셋업(`BUILD_SETUP_START/END`)을 시작해야 출력 시작. 셋업 시간 동안 사람 점유. 이벤트는 주문 상태를 바꾸지 않음
+- 출력 실패율 `PRINT_FAILURE_RATE` 0 → 3% ⚠️ (Formlabs 의뢰 시험 1.3% ~ 비교 프린터 25.3%)
+- UV 경화 시간 10~25분 → Tri(15, 45, 120)분 ⚠️ (산업용 SLA 후경화 15~120분, 재료에 따라 다름)
+- 판 확정 규칙 `BATCH_CLOSE_WHEN_PRINTER_FREE = True` (새로 추가, 기본값): T(8h)가 지나도 빈 프린터가 없으면 판을 열어 두고
+  같은 레진 부품을 계속 받다가 프린터가 비는 순간 확정. 채움률 S 에 닿으면 예전처럼 바로 확정. 긴급 전용 배치는 T 그대로
+  - 이유: 첫 재보정 실행에서 판당 1.5~2개만 실림 (출력 38~54h 인데 8h 만에 닫음 + 레진 4종으로 나뉨)
+  - 교차 검사(`crosscheck`)도 이 규칙일 때는 'TIME 확정은 T 이후' 로 검사. MES 콘솔 Close rule 문구에 'and a printer is free'
+- 프린터 유효 처리용량 측정 `measure_printer_capacity(full_flow=True)`: 전체 공정을 작업자 20배로 돌려서 잼
+  (예전 '프린터만' 측정은 통 교체 · 예비 판 부족으로 막히는 시간이 빠져 ρ 가 약 93% 에서 더 못 올라감)
+- 재보정 [v0.7.0]: λ (Normal / High Demand / Stress) 27.1 / 31.2 / 33.1 → **8.24 / 9.72 / 10.42** 건/주
+  (병목 = 프린터 ρ 80 / 92 / 97% 기준, 10회 반복), `PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK` 128.6 → **271.1**.
+  병목이 후가공 작업자 → 프린터로 돌아감 (후가공 25~31%). 프린터 2대 유지 ⚠️ (3대·4대도 병목은 프린터)
+- 긴급 납기 여유 Tri(1,2,4) → **Tri(2,3,5) 근무일** ⚠️: 빈 공장 리드타임 근무 19h(중앙)·38h(90%)보다 예전 여유가 짧았음.
+  일반 Tri(4,6,10) 근무일은 유지 (링크솔루션 제작기간 4~10일, 빈 공장 90% 값보다 큼)
+- 인원 구성 비교 재실행 (`python -m src.experiments.staffing --reps 30 --jobs 2`): 6개 구성 모두 신뢰구간 안에서 같음
+  (납기 Normal 약 65% · Stress 약 29%, 긴급 27% / 9%). 병목이 프린터라 인원 영향 없음 → README 인원 구성 비교 절 v0.7.0 으로 교체
+### Added (재보정)
+- `src/experiments/calibrate.py`: 무부하 리드타임(납기 여유 기준) · 전체 공정 용량 · 병목 가동률 80/92/97% 가 되는 λ
+  (`--printers 2 3 4` 로 프린터 대수별 비교)
+
+### Docs
+- `README.md` 를 핵심만 남겨 다시 씀 (설치 · 실행, 모델 요약표, 대시보드, 폴더 구조, 실험 방법, CSV 형식)
+- 옛 변경사항 메모 삭제: `docs/변경사항_2026-11-02_03.md` · `_11-04.md/.diff` · `_11-05.md/.diff` · `docs/MES_콘솔_화면_추가_2026-11-20.md`
+  (내용은 CHANGELOG 에 있음)
+- 코드 주석 · docstring · 테스트 · 문서에서 피드백 출처 표기와 다른 팀 화면 참고 표기를 지움 (동작 변화 없음)
+
+### Tests
+- 새 테스트 `tests/test_scan_build_time.py` (손계산 · 면적 비례 · 실행 결과 = 식 · 설정 검사 · slow: 기본값 75~180 g/h),
+  `tests/test_v070_resin_setup.py` (카탈로그 레진 · 난수 순서 · 통 교체 손계산 · 같은 레진 프린터 우선 · 셋업 담당 JA/PO · 기본값)
+- `tests/conftest.py`: 로직 테스트(`LOGIC_OVERRIDES`)와 예전 물량 테스트(`LEGACY_SMALL_PARTS`)는 예전 조건으로 고정
+  (판 무한 · 셋업에 사람 없음 · 통 교체 없음, LEGACY 는 height 방식 · 층 0.05 · 출력 실패 0 · UV 10~25분)
+- `test_mes_dashboard`, `test_order_model`: scan 방식에서는 실제 출력시간 ≥ 부품 단독 예상
+- 새 테스트 `tests/test_batch_close_printer_free.py` (프린터가 빌 때 확정 손계산 · 규칙 OFF · 빈 프린터 있으면 T · 기본값)
+- `conftest`: LOGIC · LEGACY 는 `BATCH_CLOSE_WHEN_PRINTER_FREE=False` (예전 규칙)
+- `test_regression` 범위를 재보정 값으로 (seed 42: ρ 0.797 · 후가공 0.247 · 판당 1.87 · 출력 45.9h · 리드타임 44.3 근무h)
+- `test_sudden_changes`: 로그 창 검사는 설비 이벤트가 있는 첫 날로 (출력이 길어 설비 상태가 안 바뀌는 날이 생김). `dashboard/i18n.py` 새 교차 검사 문구 영어
+- `test_queue_limits`: 실행 설정을 `{**BASE, **kw}` 로 합쳐 LEGACY 값과 같은 키도 덮어쓸 수 있게 함
+- `test_scenarios`: 기본 상한 = 예비 판 1개 · 나머지 없음. Cross Help 지원 발생 검사는 후가공 1명으로 붐비게 해서 확인 (병목이 프린터로 옮겨 기본 인원으로는 후가공이 한가함)
+
+### Notes
+- 확인만 함: 세척·UV 로드 용량 10 · 15 부품은 판 1장(평균 약 4부품)보다 커서 지금도 사실상 '판 1장 = 로드 1개' → 값 유지
+- λ(27.1 / 31.2 / 33.1), `PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK`(128.6), `test_regression` 범위는 아직 예전 값 → v0.7.1 에서 다시 맞춤.
+  그 전까지 기본값으로 길게 돌리면 프린터 대기열이 계속 늘어남 (프린터가 병목)
+- 검토 문서: Claude Docs "VPP 디지털 트윈 명세서 대조 검토 (v0.7 전)"
+
 ## v0.6.0 - 2026.12.15
 
 ### Added
@@ -103,7 +167,7 @@
   - `Plates`: 플레이트별 부품 배치 그림, 출력시간 계산식 (셋업 + 층수 × 층당 시간), 같은 부품이 판 1장에 몇 개 들어가는지 계산기
 - `dashboard/mes_data.py`: MES 화면용 데이터 가공 (공정 흐름 · 주문/플레이트 표 · 판 배치 · Run 설정 항목)
 - `dashboard/mes_console.py`: MES 화면 HTML 조각 (현황 콘솔 · 상단 바 · 플레이트 그림 · 어두운 스타일)
-- `docs/MES_콘솔_화면_추가_2026-11-20.md`: 메뉴 설명, PBF(팀1) 화면과 다른 점
+- MES 콘솔 메뉴 설명 문서 추가
 
 ### Changed
 - `src/__init__.py` `__version__` 0.1.0 → 0.3.0 (v0.2.0 에서 갱신 누락)

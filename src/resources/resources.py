@@ -42,6 +42,7 @@ class EquipmentUnit:
         self.next_fail = rng.exponential(params["mtbf"]) if params else float("inf")
         self.log = []
         self.state, self.state_since = "Idle", 0.0      # 장비 상태 6종 [명세서 11절] — simulation._phase 가 갱신
+        self.resin = None                              # [v0.7.0] 프린터에 걸린 레진 (None = 아직 없음, 처음엔 교체 없이 장착)
 
     def due(self, now):
         if not self.p:
@@ -171,7 +172,7 @@ class FactoryResources:
         self.workers = {role: worker_ids(role, self.capacity_of(role)) for role in WORKER_PREFIX
                         if self.capacity_of(role) > 0}
         self._free = {role: list(range(len(ids))) for role, ids in self.workers.items()}
-        # 작업자 배치 방식 [교수 피드백 7] (WORKFORCE_MODE)
+        # 작업자 배치 방식 (WORKFORCE_MODE)
         #   dedicated : 주 역할만 (skills 무시) — 기존 모델
         #   cross     : 주 역할 우선 + 한가할 때 skills 역할 지원. helpers = 역할 -> 지원 가능한 '다른 역할' 사람
         #   pooled    : 역할 소속 없음. 일이 생기면 그 일을 할 줄 아는 사람(주 역할 + skills) 누구나.

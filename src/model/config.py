@@ -36,7 +36,10 @@ DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "
                             "quality_inspectors": "Inspection Room", "packers": "Packing Room",
                             "printer_operators": "Print Room"},
             "WORKER_OVERRIDES": {}, "WORKFORCE_MODE": "dedicated",
-            "PART_CATALOG": None, "PART_TIME_SIZE_SCALING": None, "PLATE_PART_GAP_MM": None}
+            "PART_CATALOG": None, "PART_TIME_SIZE_SCALING": None, "PLATE_PART_GAP_MM": None,
+            # [v0.7.0] 없으면 예전 동작: 레진은 ORDER_MATERIALS, 셋업에 사람 없음, 통 교체 시간 없음
+            "MATERIAL_FROM_CATALOG": False, "BUILD_SETUP_WORKER": None, "VAT_CHANGE_TIME": None,
+            "BATCH_CLOSE_WHEN_PRINTER_FREE": False}
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
 _STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
 _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
@@ -135,8 +138,15 @@ class SimConfig:
             raise ValueError(f"LOCATIONS 에 공정 위치가 없음: {missing}")
         if v["DEFAULT_SCHEDULING_RULE"] not in _VALID_RULES:
             raise ValueError(f"DEFAULT_SCHEDULING_RULE 는 {sorted(_VALID_RULES)} 중 하나")
-        if v["VPP_BUILD_TIME_MODE"] not in ("fixed", "height"):
-            raise ValueError("VPP_BUILD_TIME_MODE 는 'fixed' 또는 'height'")
+        if v["VPP_BUILD_TIME_MODE"] not in ("fixed", "height", "scan"):
+            raise ValueError("VPP_BUILD_TIME_MODE 는 'fixed', 'height', 'scan' 중 하나")
+        if v["VPP_BUILD_TIME_MODE"] == "scan":                     # [v0.7.0] 레이저 스캔 출력시간
+            for k in ("LAYER_THICKNESS_MM", "SCAN_SPEED_MM_S", "HATCH_SPACING_MM"):
+                if not float(v[k]) > 0:
+                    raise ValueError(f"{k} 는 양수 (scan 모드)")
+            r = v["SCAN_FILL_RATIO"]
+            if r is not None and not 0 < float(r) <= 1:
+                raise ValueError("SCAN_FILL_RATIO 는 None 또는 0 초과 1 이하")
         if v["BUILD_PLATE_MAX_PARTS"] is None and v["BUILD_PLATE_AREA_MM2"] is None \
                 and v["BATCH_MAX_WAIT_TIME"] is None:
             raise ValueError("배치 확정 조건이 하나도 없음 (부품 수·면적·대기시간 중 하나는 필요)")
@@ -171,6 +181,17 @@ class SimConfig:
             if v["ROOM_DEPTH_M"] < 0:
                 raise ValueError("ROOM_DEPTH_M 는 0 이상")
         self._check_workers(v)
+        if not isinstance(v["BATCH_CLOSE_WHEN_PRINTER_FREE"], bool):   # [v0.7.0]
+            raise ValueError("BATCH_CLOSE_WHEN_PRINTER_FREE 는 True/False")
+        r = v["BUILD_SETUP_WORKER"]                                 # [v0.7.0]
+        if r is not None and r not in WORKER_PREFIX:
+            raise ValueError(f"BUILD_SETUP_WORKER 는 None 또는 {sorted(WORKER_PREFIX)} 중 하나 (현재 {r!r})")
+        if r is not None and v["WORKFORCE_MODE"] != "pooled" and int(v[_COUNT_KEY[r]]) < 1:
+            raise ValueError(f"BUILD_SETUP_WORKER='{r}' 인데 {_COUNT_KEY[r]} 가 0")
+        if v["MATERIAL_FROM_CATALOG"] and v.get("PART_CATALOG"):
+            miss = [k for k, s in v["PART_CATALOG"].items() if not s.get("resin")]
+            if miss:
+                raise ValueError(f"MATERIAL_FROM_CATALOG: PART_CATALOG 에 resin 이 없는 종류 {miss}")
         if v["TRANSPORT_MODE"] == "amr":
             if int(v["AMR_COUNT"]) < 1:
                 raise ValueError("AMR_COUNT 는 1 이상 (AMR 모드)")
@@ -183,7 +204,7 @@ class SimConfig:
 
     @staticmethod
     def _check_workers(v):
-        """작업자 시작 위치·사람별 덮어쓰기·배치 방식 검사 [교수 피드백 7]."""
+        """작업자 시작 위치·사람별 덮어쓰기·배치 방식 검사."""
         if v["WORKFORCE_MODE"] not in ("dedicated", "cross", "pooled"):
             raise ValueError("WORKFORCE_MODE 는 'dedicated', 'cross', 'pooled' 중 하나")
         if v["WORKFORCE_MODE"] == "pooled":

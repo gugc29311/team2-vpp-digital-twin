@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-대시보드 화면용 영어 번역 (교수 피드백: 화면 글자 모두 영어).
+대시보드 화면용 영어 번역.
 
 src/ 는 수정하지 않으므로, src 가 만들어 주는 한글(요일, 주문 단계 이름, 교차 검증 표, 병목 판정, 설비 종류)을
 대시보드에서 화면에 내보내기 직전에 영어로 바꾼다. 코드 주석은 한글 그대로.
@@ -61,6 +61,7 @@ _CHECK_ITEMS = {
     "선반 놓기 -> AMR 운반 -> 선반 꺼내기 (짝)": "Shelf drop → AMR trip → shelf pick-up (pairs)",
     "면적 조건 확정 배치 >= 채움률": "Area-triggered batches ≥ fill target",
     "시간 조건: 대기 <= T": "Time trigger: wait ≤ T",
+    "시간 조건: TIME 확정은 T 이후 (빈 프린터가 생길 때)": "Time trigger: closed after T (once a printer is free)",
     "부품 순간이동 (이동 없이 위치 변경)": "Part teleports (location change without a move)",
     "부품 순간이동 (이동 OFF)": "Part teleports (transport OFF)",
     "작업자 순간이동 (걷지 않고 위치 변경)": "Worker teleports (location change without walking)",
@@ -74,6 +75,8 @@ _CHECK_ITEMS = {
 }
 # 설정·관측·기준 칸의 한글 구절 (긴 것부터 바꿈)
 _PHRASES = [
+    ("T 전에 시간 조건으로 닫힌 배치 없음", "no batch closed by the time rule before T"),   # [v0.7.0]
+    ("(근무) 이상", "(working) or more"), ("T 전 확정", "closed before T"), ("평균", "mean"),
     ("출력이 끝났지만 빈 플랫폼이 없어 멈춘 시간 (프린터 합)", "time printers sat finished without an empty platform (all printers)"),
     ("선반 위 동시 부품 수 (용량보다 큰 배치는 그 크기까지 허용)", "parts on the shelf at once (a batch larger than the shelf may use its own size)"),
     ("출력 시작 ~ 탈거 끝 동시 개수", "concurrent count, print start → part removal end"),

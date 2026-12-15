@@ -56,14 +56,14 @@ def test_main_rejects_bad_preset_usage(argv):
 
 
 def test_with_limits_preset_turns_on_suggested_limits():
-    """'With Limits' = Normal + 추천 상한 4종. 사이드바 처음 값·build_config 가 같은 값을 쓰고, 기본값은 '제한 없음' 그대로."""
+    """'With Limits' = Normal + 추천 상한 4종. 사이드바 처음 값·build_config 가 같은 값을 쓰고, 기본값은 예비 판 1개 외에 '제한 없음'."""
     from dashboard import data
     assert data.scenario_limits("With Limits") == (1, 225, 40, 45)
     assert data.scenario_limits("Normal") == data.default_limits()
     cfg = data.build_config("With Limits", 1, 42, "FCFS", limits=data.scenario_limits("With Limits"))
     assert tuple(cfg.values[k] for k in data.LIMIT_KEYS) == (1, 225, 40, 45)
     assert cfg.arrival_rate_per_week == SimConfig.from_parameters().replace(SCENARIO="Normal").arrival_rate_per_week
-    assert all(v is None for v in data.default_limits())          # parameters.py 기본값은 제한 없음 (기준 결과 유지)
+    assert data.default_limits() == (1, None, None, None)         # parameters.py 기본값: 예비 판 1개, 나머지 제한 없음 [v0.7.0]
 
 
 def test_with_limits_preset_runs_clean(logic_cfg):
@@ -81,8 +81,10 @@ def test_cross_help_preset_keeps_headcount_and_default():
     assert base.WORKFORCE_MODE == "dedicated"                   # parameters.py 기본값 유지
 
 def test_cross_help_preset_runs_clean_and_helps():
+    # [v0.7.0] 병목이 프린터로 옮겨 기본 인원(후가공 3명)으로는 후가공이 한가해 4주에 지원이 거의 안 생김
+    #   -> 지원 '동작'을 보려고 후가공을 1명으로 줄여 붐비게 함 (프리셋 자체 · 인원 유지 검사는 위 테스트)
     cfg = apply_preset(SimConfig.from_parameters(), "Cross Help").replace(
-        WARMUP_TIME=0, SIMULATION_TIME=4 * 168, RANDOM_SEED=42)
+        WARMUP_TIME=0, SIMULATION_TIME=4 * 168, RANDOM_SEED=42, POST_PROCESS_WORKER_COUNT=1)
     res = VPPSimulation(cfg, keep_events=True).run()
     assert check(res) == []
     assert res.help_log                                         # 실제로 지원이 일어남

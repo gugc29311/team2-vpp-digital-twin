@@ -60,7 +60,7 @@ def scenario_limits(scenario):
     return tuple(cfg.values[k] for k in LIMIT_KEYS)
 
 
-# ---- 작업자 설정 (사이드바 Workers) [교수 피드백 7: 사람 수·속도·위치를 고정하지 않음]
+# ---- 작업자 설정 (사이드바 Workers)
 # (역할, 인원수 설정 이름, 화면 이름). 프린터 운영자(PRINTER_OPERATOR_COUNT)는 모델에서 쓰지 않아 제외
 WORKER_ROLES = (("job_assignment_workers", "JOB_ASSIGNMENT_WORKER_COUNT", "Job assignment"),
                 ("post_process_workers", "POST_PROCESS_WORKER_COUNT", "Post-processing"),
@@ -365,7 +365,7 @@ def _split_loc(loc, rooms):
 
 def replay_tracks(res, t0, t1):
     """
-    실시간 Replay 용 이벤트 기반 궤적 [회의 피드백: 설정된 이동 시간·경로와 화면 이동이 일치하는지 확인].
+    실시간 Replay 용 이벤트 기반 궤적.
       workers : 작업자별 {room0, door0: 구간 시작 위치, slot·lane: 방 안 자리, segs: [[시작, 끝, 이동?, 출발 방, 출발 문?,
                 도착 방, 도착 문?, 작업]]}. 이동(WALK·HANDOFF·RECEIVE·사람 운반)만 움직이고 작업 중·대기 중에는 제자리
       amrs    : AMR 별 {x0: 시작 문 위치(화면 x), segs: [[시작, 끝, 출발 x, 도착 x, 적재?, 적재·하역 h, 작업]]}
@@ -483,7 +483,7 @@ def order_trace_table(res, order_id):
     return df
 
 
-# ------------------------------------------------------------------ 그래프 급변 -> 로그 확인 [교수 피드백 8]
+# ------------------------------------------------------------------ 그래프 급변 -> 로그 확인
 # (일별 표 열, 화면 이름, 최소 변화량, 최소 변화율). 둘 다 넘으면 '급변'. Day 1 -> 2 는 빈 공장 시작 효과라 제외
 SUDDEN_METRICS = (("throughput", "Throughput (orders/day)", 20, 0.30), ("wip_mean", "WIP (mean)", 15, 0.25),
                   ("printer_util", "Printer utilization", 0.10, 0.25), ("printer_queue_mean", "Printer queue (batches)", 0.5, 0.50),
@@ -514,7 +514,7 @@ def _day_facts(res, day):
 
 def sudden_changes(res, daily):
     """
-    일별 표에서 하루 사이에 확 바뀐 지점 -> 그날 로그에서 볼 단서 (피드백: 그래프가 확 떨어지거나 올라오면 로그까지 확인).
+    일별 표에서 하루 사이에 확 바뀐 지점 -> 그날 로그에서 볼 단서 (그래프가 확 떨어지거나 올라오면 로그까지 확인).
     단서 = 근무시간 · 고장/정비/Blocked 시간 · 도착 주문 수 · 시작한 배치 수. 원인을 단정하지 않고 '확인할 곳'만 알려줌.
     """
     cols = ["Day", "Metric", "Compared with", "Previous", "This day", "Change", "Working hours (this day)", "Down / Maintenance (h)",

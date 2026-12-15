@@ -6,7 +6,7 @@ VPP Digital Twin 대시보드 초안 [명세서 11절 Dashboard · 13절 Factory
   고객용 (요약)  : 처리량·납기 준수율·리드타임·주문 단계별 시간 + 3D 공장 Replay
   개발자용 (검증): 자원·설비 대별·작업자 상세, 주문 대기시간 분해, 시간 추이, 장비 상태, 2D/3D Replay(실시간 포함),
                   검증 탭(설정값 <-> 관측값 교차 검증, 위치 연속성, 불변식)
-화면 글자는 모두 영어 (교수 피드백). src 가 주는 한글은 dashboard/i18n.py 에서 번역.
+화면 글자는 모두 영어. src 가 주는 한글은 dashboard/i18n.py 에서 번역.
 개발자용 그래프 아래에는 '무엇을 · 어떻게 계산 · 어떻게 읽는지' 설명(tip)을 붙인다.
 
 실행 (프로젝트 최상위 폴더에서):
@@ -145,7 +145,7 @@ def stage_chart(stages):
 
 
 def wip_explainer(k):
-    """WIP 계산 방법 (교수 질문: 왜 평균인지, 프로그램 내부 값인지 출력 결과인지)."""
+    """WIP 계산 방법 (왜 평균인지, 프로그램 내부 값인지 출력 결과인지)."""
     with st.expander("How is WIP calculated?"):
         st.markdown(
             "- **What:** WIP = number of orders inside the system (arrived but not yet packed).\n"
@@ -233,7 +233,7 @@ def default_roster():
 
 def worker_inputs():
     """
-    사이드바 Workers [교수 피드백 7: 사람 수·속도·위치를 고정하지 않음 + 적재적소 배치].
+    사이드바 Workers.
       - 배치 방식: Dedicated / Cross-trained / Pooled
       - 사람 명단 표: 한 줄 = 한 사람 (줄 추가·삭제 = 인원 변경), 주 기술 · 할 수 있는 일 · 속도 배율 · 시작 방
     반환 = data.workers_key 형식 튜플 (캐시 키). 입력이 잘못되면 None (Run 비활성).

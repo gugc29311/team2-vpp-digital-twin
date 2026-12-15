@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.6.0 - 2026.12.15
+
+### Added
+- 인원 구성 비교 실험 `src/experiments/staffing.py`: 6개 구성 × Normal · Stress, 30회 × 100주, 평균 + 95% CI, 결과 `outputs/staffing.csv`
+  - A 기준 3 · 3 · 1 / B 2 · 4 · 1 / C 1 · 5 · 1 / D cross 3 · 3 · 1 / E pooled 3 · 3 · 1 / F 3 · 4 · 1 (8명)
+  - `python -m src.experiments.staffing` (빠른 확인: `--reps 5 --weeks 20`), `parameters.py` 는 고치지 않고 설정 덮어쓰기만 사용
+- 프리셋 **Cross Help** (`src/experiments/scenarios.py`): Normal + 배치 방식 cross. 작업배정 3명(JA1~3) · 검사원(QI1)이
+  자기 일이 없을 때 후공정을 도움. 역할별 인원 3 · 3 · 1 그대로
+  - `python main.py --preset "Cross Help"`, 대시보드 · MES 콘솔 Scenario 에서 선택 (help 문구에 Cross Help 추가)
+- 테스트 `tests/test_staffing.py` (6개 구성 불변식 · 기준 구성 = parameters.py), `test_cross_help_preset_*` 2개
+
+### Changed (문서)
+- `outputs/VPP_가정값_근거표.md` 를 v0.6.0 기준으로 다시 씀: 2026-12-14 가정값(부품 카탈로그 · 600×600 판 · 판 위 배치 확인 · 크기 배율 ·
+  납기 ×2 · λ 27.1 / 31.2 / 33.1 · 유효용량 128.6 h/주), bottleneck = 후공정 작업자, 작업자 배치 방식(Cross Help) 행, 코드 줄 번호 갱신.
+  예전 값은 행마다 "(예전 …)" 으로 남김. ⚠️ `outputs/` 는 `.gitignore` 대상이라 git 에는 포함되지 않음
+- `outputs/VPP_가정값_근거표_정리.md`: v0.6.0 기준으로 다시 씀 (요약본과 같은 값 + 장비 상태 · 작업자 배정 · 방 이름 등 구현 세부,
+  명세서 요구 대비 점검을 v0.6.0 상태로 갱신, 새 가정값으로 아직 다시 재지 않은 측정값과 재는 명령을 6절에 정리)
+- `README.md`: 인원 구성 비교 절 추가, 실행 예시(`--preset "Cross Help"`, `python -m src.experiments.staffing`), 버전 표기 v0.6.0
+- With Limits 추천값이 예전 소형 부품 물량(주 630건) 기준임을 표시: `src/experiments/scenarios.py` docstring,
+  `dashboard/app.py` Scenario help · 민감도 분석 설명, `docs/VPP_가정값_변경_2026-12-14.md` 9절 (값은 그대로, v0.7.0 에서 재산정)
+- `docs/VPP_검증_문서.md`: 수치가 2026-12-14 변경 이전 기준이라는 안내 추가
+- `config/parameters.py` `VPP_BUILD_TIME` 주석: 평균 출력시간 3.70h -> 예전 값으로 표시, 지금 판 평균 약 8.8h
+
+### 결과 (30회 평균, `outputs/staffing.csv`)
+- 기준 A: 납기 준수 Normal 87.9% → Stress **46.0%** (후공정 가동률 96.9%, 대기열 붕괴)
+- D cross: 7명 그대로 Normal 90.6% · Stress **90.3%** (후공정 가동률 81.1%), 8명 F(Stress 89.6%)와 같은 수준
+- 긴급 주문 납기 준수율은 모든 구성에서 21% 이하 → 인원이 아니라 후공정 대기 순서 문제 (다음 버전에서 다룸)
+
+### Notes
+- `parameters.py` 기본값은 dedicated 그대로 → λ 기준(후공정 부하율 80 / 92 / 97%) · 회귀 테스트 숫자 변경 없음
+- ⚠️ '작업배정 · 검사원도 서포트 제거 · 표면처리를 같은 속도로 할 수 있다'는 가정값 (인터뷰 확인 필요)
+
 ## v0.5.1 - 2026.12.15
 
 ### Fixed

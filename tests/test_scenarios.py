@@ -70,3 +70,19 @@ def test_with_limits_preset_runs_clean(logic_cfg):
     cfg = apply_preset(logic_cfg, "With Limits").replace(SIMULATION_TIME=336, ORDER_ARRIVAL_RATE_PER_WEEK=15, RANDOM_SEED=3)
     res = VPPSimulation(cfg).run()
     assert check(res) == []
+
+
+def test_cross_help_preset_keeps_headcount_and_default():
+    base = SimConfig.from_parameters()
+    cfg = apply_preset(base, "Cross Help")
+    assert cfg.WORKFORCE_MODE == "cross"
+    for k in ("JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"):
+        assert cfg.values[k] == base.values[k]                  # 인원은 그대로
+    assert base.WORKFORCE_MODE == "dedicated"                   # parameters.py 기본값 유지
+
+def test_cross_help_preset_runs_clean_and_helps():
+    cfg = apply_preset(SimConfig.from_parameters(), "Cross Help").replace(
+        WARMUP_TIME=0, SIMULATION_TIME=4 * 168, RANDOM_SEED=42)
+    res = VPPSimulation(cfg, keep_events=True).run()
+    assert check(res) == []
+    assert res.help_log                                         # 실제로 지원이 일어남

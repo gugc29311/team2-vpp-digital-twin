@@ -139,7 +139,7 @@ JOB_ASSIGNMENT_TIME = ("tri", 2, 5, 12, "min")      # [2번] 주문당 ⚠️
 BUILD_PREPARATION_TIME = ("const", 0, "h")          # 배치당 [권장안: 로그에 별도 정의 없음 — 준비는 출력 셋업 0.5h 에 포함]
 
 VPP_BUILD_TIME_MODE = "height"                      # [4번] 셋업 + ceil(최대높이/레이어) x 레이어당 시간
-VPP_BUILD_TIME = ("const", 3.7, "h")                # fixed 모드일 때만 사용 (참고: 최종 평균 3.70h)
+VPP_BUILD_TIME = ("const", 3.7, "h")                # fixed 모드일 때만 사용 (참고: 예전 소형 부품 평균 3.70h, 지금 판 평균 약 8.8h)
 BUILD_SETUP_TIME = ("const", 0.5, "h")              # [4번] 준비·캘리브레이션·드레인
 LAYER_THICKNESS_MM = 0.05                           # [4번]
 TIME_PER_LAYER = ("const", 8, "s")                  # [4번] 경화 3초 + 리코팅 5초

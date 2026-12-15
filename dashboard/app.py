@@ -346,7 +346,8 @@ with st.sidebar:
     st.header("Run settings")
     scenario = st.selectbox("Scenario", data.SCENARIO_OPTIONS,
                             help="Presets: Rush Order = Normal arrival rate + 30% urgent orders (assumed); "
-                                 "With Limits = Normal + suggested queue / buffer limits (assumed)")
+                                 "With Limits = Normal + suggested queue / buffer limits (assumed, chosen for the old small-part volume); "
+                                 "Cross Help = Normal + job-assignment / QC staff help post-processing (assumed)")
     weeks = st.slider("Period (weeks)", 1, 4, 1, help="Runs N weeks with no warm-up (KPIs include the empty start)")
     seed = st.number_input("Random seed", min_value=0, value=42, step=1,
                            help="Same seed = identical result. Change it to see how much results vary.")
@@ -494,7 +495,9 @@ with tab_kpi:
             import pandas as pd
             df = pd.read_csv(sens)
             st.dataframe(df, hide_index=True, width="stretch")
-            tip("Each row = one limit value (others unlimited), mean of 3 seeds × 4 weeks. Pick the tightest value "
+            tip("⚠️ This study was run before the 2026-12-14 part-size change (old small-part volume, ~630 orders/week), "
+                "so the suggested values hardly bind at today's volume. "
+                "Each row = one limit value (others unlimited), mean of 3 seeds × 4 weeks. Pick the tightest value "
                 "that keeps throughput, lead time and on-time rate close to 'none'. Re-run with "
                 "`python -m src.experiments.queue_limits`.")
 

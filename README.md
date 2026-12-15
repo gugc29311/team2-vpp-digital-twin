@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 VPP(Vat Photopolymerization) 공정 SimPy 시뮬레이션. ㈜링크솔루션 연계 캡스톤디자인.
-현재 버전 **v0.5.1** (변경 내역: [CHANGELOG.md](CHANGELOG.md)). 모든 공정 값은 **가정값**(기업 인터뷰 확인 전).
+현재 버전 **v0.6.0** (변경 내역: [CHANGELOG.md](CHANGELOG.md)). 모든 공정 값은 **가정값**(기업 인터뷰 확인 전).
 
 ## 실행 (반드시 프로젝트 최상위 폴더에서)
 
@@ -14,6 +14,8 @@ python main.py --mode random --reps 30          # 30회 독립 반복 + 95% CI (
 python main.py --mode random --weeks 2 --keep-events   # 2주만 실행 + 이벤트 로그 저장
 python main.py --preset "Rush Order" --reps 30  # 실험 프리셋: Normal λ + 긴급 비율 30% (가정값)
 python main.py --preset "With Limits"           # 실험 프리셋: Normal + 큐·버퍼 상한 추천값 (가정값)
+python main.py --preset "Cross Help"            # 실험 프리셋: Normal + 작업배정·검사원이 후공정 지원 (cross, 가정값)
+python -m src.experiments.staffing              # 인원 구성 6종 비교 (30회 x 100주, 결과 outputs/staffing.csv)
 python main.py --quiet --at "Day 2 10:00"       # 시각 조회: 그 시각의 주문 위치·설비 상태·작업자·대기열 (csv 또는 --keep-events)
 python main.py --quiet --trace O001             # 주문 1건 전체 이벤트 추적 (명세서 14절 Level 2)
 python -m src.analysis.capacity                 # 프린터 유효 처리용량 재측정 (설비·캘린더·고장 설정 변경 시)
@@ -102,7 +104,8 @@ src/analysis/kpi.py           KPI (가동률, 부하율 ρ, 리드타임, 납기
 src/analysis/capacity.py      프린터 유효 처리용량 측정
 src/logger/state.py           시각 조회 state_at(res, t) — OME Time Query
 src/experiments/replications.py  30회 독립 반복 · 95% CI · 예측구간
-src/experiments/scenarios.py  실험 프리셋 (Rush Order, With Limits — parameters.py 수정 없이 설정 묶음)
+src/experiments/scenarios.py  실험 프리셋 (Rush Order, With Limits, Cross Help — parameters.py 수정 없이 설정 묶음)
+src/experiments/staffing.py   인원 구성 비교 실험 (A~F, Normal·Stress)
 src/experiments/queue_limits.py  큐·버퍼 상한 민감도 분석 (추천값 근거)
 src/validation/invariants.py  불변식 검사 check(res) (용량 초과·재료 혼합·정비 중 작업 등)
 src/validation/crosscheck.py  설정값 <-> 관측값 교차 검증 cross_checks(res) (불량률·도착률·작업시간·고장·이동시간·상한 등)
@@ -165,7 +168,7 @@ tests/                        로직 테스트 (고정 설정) + 회귀 테스�
 | `UV_BUFFER_PARTS` | UV기 앞 선반 [부품] | 세척 시작 안 함 | 45 |
 
 - 추천값은 `python -m src.experiments.queue_limits` (시드 3개 × 4주, 워밍업 없음) 에서 결과가 나빠지지 않는 가장 빡빡한 값. 인터뷰 후 확정.
-  ⚠️ 예전 소형 부품 물량(주 약 630건) 기준이라 v0.5.0 물량(주 약 27건)에서는 거의 작동하지 않음 -> 다시 계산 필요.
+  ⚠️ 예전 소형 부품 물량(주 약 630건) 기준이라 v0.5.0 물량(주 약 27건)에서는 거의 작동하지 않음 -> v0.7.0 에서 다시 계산 예정.
 - 선반 용량이 배치보다 작으면 그 배치는 용량만큼만 자리를 잡음 (교착 방지) -> 선반 값은 최대 배치(약 34부품) 이상 권장.
 - 상한을 걸면 `wip_mean` = 투입 대기(`backlog_mean`) + 공장 안(`wip_floor_mean`).
 
@@ -187,8 +190,26 @@ tests/                        로직 테스트 (고정 설정) + 회귀 테스�
 
 - 시작 위치는 시뮬레이션 시작 시점 위치. 이후에는 마지막 작업 장소에 머묾 (한가할 때 자기 자리로 돌아가지 않음).
 - 지원 역할은 설정 파일에서 여러 개 가능, 대시보드 표에서는 1개만 고를 수 있음.
-- 인원이 빠듯할수록 방식 간 차이가 큼 (v0.5.0 가정값에서는 후가공 작업자가 병목) —
+- 인원이 빠듯할수록 방식 간 차이가 큼 (v0.5.0 이후 가정값에서는 후가공 작업자가 병목) —
   비교할 때는 4주 · 시드 여러 개로 (1주 · 시드 1개는 우연의 영향이 큼).
+
+## 인원 구성 비교 (v0.6.0)
+
+`python -m src.experiments.staffing` — 인원 구성 6개 × Normal · Stress, 30회 × 100주 (결과 `outputs/staffing.csv`, 빠른 확인 `--reps 5 --weeks 20`).
+
+| 구성 | 인원 (작업배정 · 후공정 · 검사) | 납기 준수 Normal / Stress | 후공정 가동률 Stress |
+| --- | --- | --- | --- |
+| A 기준 | 3 · 3 · 1 (dedicated) | 87.9% / **46.0%** | 96.9% |
+| B | 2 · 4 · 1 | 90.4% / 89.6% | 73.1% |
+| C | 1 · 5 · 1 | 90.6% / 90.2% | 58.4% |
+| D cross (= 프리셋 **Cross Help**) | 3 · 3 · 1, JA1~3 · QI1 이 한가할 때 후공정 지원 | 90.6% / **90.3%** | 81.1% |
+| E pooled | 3 · 3 · 1, 모두 모든 일 가능 | 90.7% / 90.3% | 43.7% |
+| F (8명) | 3 · 4 · 1 | 90.5% / 89.6% | 73.1% |
+
+- 같은 7명이라도 재배분(B · C)이나 cross(D)로 Stress 붕괴가 사라지고 8명(F)과 같은 수준.
+- 긴급 주문 납기 준수율은 모든 구성에서 21% 이하 -> 인원이 아니라 후공정 대기 순서(FIFO) 문제. 다음 버전(v0.7.0) 과제.
+- `parameters.py` 기본값은 dedicated 그대로. Cross Help 는 `--preset "Cross Help"` 또는 대시보드 Scenario 에서 선택.
+- ⚠️ 작업배정 · 검사원도 서포트 제거 · 표면처리를 같은 속도로 할 수 있다는 가정 (인터뷰 확인).
 
 ## 파라미터 규칙
 

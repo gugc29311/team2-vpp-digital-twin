@@ -2,10 +2,6 @@
 """
 VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 실행하는 새 화면).
 
-팀1(PBF) 시연 영상의 구성(위 메뉴 · 시뮬레이션 시계 · 가운데 3D 공장 · 왼쪽 공정 흐름/KPI · 오른쪽 납기 위험/이벤트,
-공정 단계별 실행 설정, 플레이트 배치)을 VPP 공정에 맞게 옮긴 것. 기존 app.py · data.py · replay3d.py · src/ 는 고치지 않고
-불러다 쓰기만 한다. 화면 글자는 모두 영어 (교수 피드백, 기존 대시보드와 통일).
-
 메뉴
   Status    : 3D 공장 / 2D 평면도 + 같은 시각의 공정 흐름(처리/대기/이동) · KPI · 설비(작업자 필요 표시) · 납기 위험 · 이벤트
   Orders    : 주문 목록 (부품 종류·크기·상태·납기 필터) + 주문 1건 공정 진행 · 단계별 작업/대기/이동 시간 · 이벤트
@@ -615,7 +611,7 @@ def page_run():
     c = st.columns(4)
     sc_opts = list(data.SCENARIO_OPTIONS)
     new_scenario = c[0].selectbox("Scenario", sc_opts, index=sc_opts.index(scenario), key="run_scenario",
-                                  help="Rush Order / With Limits = presets on top of Normal (assumed values)")
+                                  help="Rush Order / With Limits / Cross Help = presets on top of Normal (assumed values)")
     new_weeks = c[1].slider("Period (weeks)", 1, 4, int(weeks), key="run_weeks")
     new_seed = c[2].number_input("Random seed", min_value=0, value=int(seed), step=1, key="run_seed")
     rules = list(RULES)

@@ -12,6 +12,8 @@ VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 �
   Equipment : 설비 카드(선택 시각 상태·지금 작업·작업자 필요) · 판 꺼내기 대기 · 상태별 시간 · 작업자 · AMR
   [v0.8.3] 실행 = 워밍업(parameters.py WARMUP_TIME) 뒤 1–4주, 모든 숫자는 kpi.py 정의. KPIs 에 보고서 숫자(30회 평균 ± CI) 비교
   KPIs      : 핵심 KPI · 단계별 시간 · 일별 추이 · 자원 가동률/병목
+  Compare   : [v0.8.4] What-if(시나리오 · 프리셋을 같은 기간 · 시드로 바로 실행) · 실행 기록의 두 실행 나란히(설정 차이 · KPI 차이 ·
+              판정 · 단계별 시간 · 자원) · 같은 시드 반복 실행(차이의 95% CI) · 보고서 숫자 두 시나리오 비교
   Run       : 공정 단계(01 주문 ~ 06 포장·출하, 인력·운반, 고장)별 설정을 바꿔 다시 실행 + 실행 기록(이전 실행 대비 변화)
   Plates    : 플레이트별 부품 배치 그림(실제 가로×세로) · 출력시간 계산 · 부품 종류 × 기종별 판 1장 적재 수 · 계산기
 2026-12-14: 부품 카탈로그(실제 SLA 주문 크기) 반영, 영상 참고 기능 4개(실행 기록 · 작업자 필요 · 단계별 대기 · 2D 평면도)
@@ -48,7 +50,7 @@ from src.model.config import SimConfig
 from src.experiments.scenarios import preset_rule
 from src.scheduler.dispatch import RULES
 
-PAGES = ("Status", "Orders", "Schedule", "Equipment", "KPIs", "Run", "Plates")
+PAGES = ("Status", "Orders", "Schedule", "Equipment", "KPIs", "Compare", "Run", "Plates")
 ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
 DEFAULT_RULE = SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE
 DEFAULT_PARAMS = ("Normal", 2, 42, DEFAULT_RULE, ())    # [v0.8.3] 워밍업 뒤 2주
@@ -677,6 +679,162 @@ def page_kpis():
          "Full validation tables are in the original dashboard (Developer view).")
 
 
+# ------------------------------------------------------------------ Compare [v0.8.4]
+# 실행 기록의 두 실행을 나란히 (설정 차이 · KPI 차이 · 그래프), 같은 시드 반복 실행으로 차이가 우연인지 확인,
+# 보고서 숫자(30회 × 100주) 두 시나리오 비교. 화면 글자는 영어.
+@st.cache_data(show_spinner="Running replications...", max_entries=8)
+def get_replicates(p, n, weeks):
+    return M.replicate(p, n, weeks)
+
+
+def _run_label(i, r):
+    sc, wk, sd, rule, ov = r["params"]
+    return f"#{i + 1} · {sc} · {wk} wk · seed {sd} · {rule}" + (f" · {len(ov)} changed" if ov else "")
+
+
+_VERDICT_INK = {"better": "#137A79", "worse": "#C62828", "clear": "#1F2328"}
+
+
+def _styled(df, cols):
+    """판정 열만 글자색 (좋아짐 청록 · 나빠짐 빨강), 나머지는 회색 톤 그대로."""
+    def ink(v):
+        c = _VERDICT_INK.get(v)
+        return f"color:{c};font-weight:600" if c else "color:#6B737D"
+    sub = df[cols]
+    styl = [c for c in ("Verdict", "Difference", "CIs") if c in cols]
+    return sub.style.map(ink, subset=styl) if styl else sub
+
+
+def _cmp_swap():
+    a, b = st.session_state.get("cmp_a_sel"), st.session_state.get("cmp_b_sel")
+    st.session_state["cmp_a_sel"], st.session_state["cmp_b_sel"] = b, a
+
+
+def _cmp_bars(title, labels, va, vb, fmt, axis, tick=None):
+    fig = go.Figure()
+    fig.add_trace(go.Bar(y=labels, x=va, orientation="h", name="A", marker=dict(color=CHART["wait"]),
+                         hovertemplate="A · %{y}: %{x" + fmt + "}<extra></extra>"))
+    fig.add_trace(go.Bar(y=labels, x=vb, orientation="h", name="B", marker=dict(color=CHART["main"]),
+                         hovertemplate="B · %{y}: %{x" + fmt + "}<extra></extra>"))
+    fig.update_layout(**PLOT_LAYOUT, height=60 + 44 * len(labels), barmode="group", margin=dict(l=10, r=20, t=10, b=10),
+                      legend=dict(orientation="h", y=1.02, x=0, yanchor="bottom"))
+    fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(labels)))
+    fig.update_xaxes(title=axis, gridcolor="rgba(0,0,0,0.07)", tickformat=tick)
+    st.markdown(f"#### {title}")
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+
+
+def page_compare():
+    log = st.session_state.get("run_log", [])
+    st.markdown("#### What-if: run a scenario next to the current run")
+    sc_opts, rules = list(data.SCENARIO_OPTIONS), list(RULES)
+    c = st.columns([2, 2, 1.3])
+    qs = c[0].selectbox("Scenario or preset", sc_opts, index=sc_opts.index("Recommended") if "Recommended" in sc_opts else 0,
+                        key="cmp_q_sc")
+    qr = c[1].selectbox("Printer dispatch rule", rules, index=rules.index(preset_rule(qs)),
+                        key=f"cmp_q_rule_{''.join(ch for ch in qs if ch.isalnum())}")
+    c[2].markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+    if c[2].button("▶ Run and compare", type="primary", width="stretch"):
+        new = (qs, params[1], params[2], qr, ())
+        cur_i = next((i for i in range(len(log) - 1, -1, -1) if log[i]["params"] == params), len(log) - 1)
+        if new != log[-1]["params"]:
+            record_run(new)
+        log = st.session_state["run_log"]
+        st.session_state["cmp_a_sel"], st.session_state["cmp_b_sel"] = cur_i, len(log) - 1
+        st.rerun()
+    note(f"Runs the chosen scenario with the same period and seed as the current run ({params[1]} wk after the warm-up, "
+         f"seed {params[2]}) and adds it to the run log without changing the console. For other setting changes use the "
+         "<b>Run</b> page — every run there lands in the same log and can be picked below.")
+
+    st.markdown("#### Compare two runs")
+    if len(log) < 2:
+        note("Only one run so far. Use <b>Run and compare</b> above or the Run page to add a second run.")
+    else:
+        labels = [_run_label(i, r) for i, r in enumerate(log)]
+        n = len(log)
+        for key, dflt in (("cmp_a_sel", 0), ("cmp_b_sel", n - 1)):
+            if st.session_state.get(key) is None or st.session_state[key] >= n:
+                st.session_state[key] = dflt
+        c = st.columns([5, 5, 1])
+        ia = c[0].selectbox("A (baseline)", range(n), format_func=lambda i: labels[i], key="cmp_a_sel")
+        ib = c[1].selectbox("B (compared)", range(n), format_func=lambda i: labels[i], key="cmp_b_sel")
+        c[2].markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        c[2].button("⇄", on_click=_cmp_swap, help="Swap A and B", width="stretch")
+        pa, pb = log[ia]["params"], log[ib]["params"]
+        diff = _param_diff(pa, pb)
+        note("<b>B vs A settings:</b> " + ("; ".join(diff) if diff else "same settings (pick two different runs)"))
+        if pa[1:3] != pb[1:3]:
+            note("⚠ A and B use a different period or seed, so the difference also includes random variation. "
+                 "Compare runs with the same seed, or use <b>Replications</b> below.")
+        sa, sb = get_summary(pa), get_summary(pb)
+        tab = M.compare_table(sa["kpis"], sb["kpis"])
+        head = {r["key"]: r for _, r in tab.iterrows()}
+        tone = lambda r: "bad" if r["Verdict"] == "worse" else ""          # 좋아진 값은 색 없이 (Going Gray)
+        st.markdown(kpi_tiles([
+            ("On-time rate", head["on_time_all"]["B − A"], f"{head['on_time_all']['A']} → {head['on_time_all']['B']}", tone(head["on_time_all"])),
+            ("On-time (urgent)", head["on_time_urgent"]["B − A"], f"{head['on_time_urgent']['A']} → {head['on_time_urgent']['B']}", tone(head["on_time_urgent"])),
+            ("Mean lead time", head["lead_work_h_mean"]["B − A"], f"{head['lead_work_h_mean']['A']} → {head['lead_work_h_mean']['B']}", tone(head["lead_work_h_mean"])),
+            ("Printer load ρ", head["printer_rho"]["B − A"], f"{head['printer_rho']['A']} → {head['printer_rho']['B']}", ""),
+        ]), unsafe_allow_html=True)
+        st.dataframe(_styled(tab, ["KPI", "A", "B", "B − A", "Verdict"]), hide_index=True, width="stretch",
+                     height=36 * (len(tab) + 1) + 3)
+        note("B − A: percentage points (%p) for rates, working hours for times. Verdict = better / worse for this one pair "
+             "of runs; printer load and parts per plate have no good direction (<i>changed</i>). A run of a few weeks is one "
+             "sample — check with <b>Replications</b> before drawing a conclusion.")
+        c1, c2 = st.columns(2)
+        with c1:
+            names = [STAGE_EN[key] for key, _ in ORDER_STAGES]
+            m = lambda s: [float(s["stages"][key].mean()) if not s["stages"].empty else 0.0 for key, _ in ORDER_STAGES]
+            _cmp_bars("Where orders spend their time", names, m(sa), m(sb), ":.1f", "mean calendar hours")
+        with c2:
+            ra, rb = sa["resources"].set_index("resource"), sb["resources"].set_index("resource")
+            keys = [r for r in ra.index if r in rb.index]
+            _cmp_bars("Resources (bottleneck metric)", [ra.loc[r, "Resource"] for r in keys],
+                      [float(ra.loc[r, "Bottleneck metric"]) for r in keys], [float(rb.loc[r, "Bottleneck metric"]) for r in keys],
+                      ":.1%", "printer = load ρ · others = utilization in working hours", tick=".0%")
+
+        st.markdown("#### Replications: is the difference real?")
+        c = st.columns([2, 2, 1.3])
+        reps = c[0].slider("Runs per side", 5, 30, 10, key="cmp_reps",
+                           help="Each side runs this many times with seeds seed, seed+1, … (the same seeds for A and B)")
+        wk_opts = [0, 20, 50, 100]
+        wk = c[1].selectbox("Weeks per run (after the warm-up)", wk_opts, index=1, key="cmp_weeks",
+                            format_func=lambda w: f"same as the runs ({pa[1]} / {pb[1]} wk)" if w == 0 else f"{w} weeks")
+        c[2].markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+        if c[2].button("▶ Run replications", width="stretch"):
+            st.session_state["cmp_rep"] = (pa, pb, int(reps), int(wk))
+        job = st.session_state.get("cmp_rep")
+        if job and job[:2] == (pa, pb):
+            ja, jb, jn, jw = job
+            seed = ja[2]                                   # 같은 시드 (공통 난수) — A 의 시드부터
+            runs_a = get_replicates((ja[0], ja[1], seed, ja[3], ja[4]), jn, jw or None)
+            runs_b = get_replicates((jb[0], jb[1], seed, jb[3], jb[4]), jn, jw or None)
+            pc = M.paired_compare(runs_a, runs_b)
+            st.dataframe(_styled(pc, ["KPI", "A mean", "B mean", "B − A", "95% CI of B − A", "Difference", "Verdict"]),
+                         hide_index=True, width="stretch", height=36 * (len(pc) + 1) + 3)
+            note(f"{jn} runs per side, {'the runs’ own period' if not jw else f'{jw} weeks'} after a {M.WARMUP_WEEKS}-week warm-up, "
+                 f"seeds {seed}–{seed + jn - 1} for both A and B (so each pair gets the same incoming orders). <b>clear</b> = the 95% confidence interval of B − A does not include 0, so the setting "
+                 "changed the result; <b>within noise</b> = this many runs cannot tell the two apart. The report uses 30 runs × "
+                 "100 weeks.")
+        else:
+            note("Press <b>Run replications</b> to repeat A and B with several seeds (about 1 s per 10 runs of 20 weeks).")
+
+    st.markdown("#### Report figures: two scenarios (30 runs × 100 weeks)")
+    figs = get_report_figures()
+    names = list((figs or {}).get("scenarios", {}))
+    if len(names) < 2:
+        note("No report figures saved. Make them with <code>python -m src.experiments.report_figures</code> (1–3 min).")
+        return
+    c = st.columns(2)
+    fa = c[0].selectbox("A", names, index=0, key="cmp_rep_a")
+    fb = c[1].selectbox("B", names, index=names.index("Recommended") if "Recommended" in names else 1, key="cmp_rep_b")
+    rc = M.report_compare(figs, fa, fb)
+    st.dataframe(_styled(rc, list(rc.columns)), hide_index=True, width="stretch", height=36 * (len(rc) + 1) + 3)
+    note("Mean of 30 runs with the 95% confidence interval in brackets (Stress: 300 weeks). <b>apart</b> = the two intervals "
+         "do not overlap, a clear difference; <b>overlap</b> = no clear difference at this precision. Settings are the plain "
+         f"scenario / preset (no Run page changes). Saved {figs.get('generated', '')} ({figs.get('version', '')}).")
+
+
 # ------------------------------------------------------------------ Run
 def _widget(p, cur, default, tag="", lam=None):
     # [v0.8.3] 키에 시나리오 이름을 붙여, 시나리오를 바꾸면 칸이 그 프리셋 값으로 새로 채워지게 (프린터 규칙 칸과 같은 방식)
@@ -970,6 +1128,8 @@ def page_plates():
 
 
 # ------------------------------------------------------------------ 메뉴 연결
-record_run(params)                                       # 실행 기록 (조건이 바뀌었을 때만 한 줄 추가)
+if st.session_state.get("_console_logged") != params:   # 실행 기록 (콘솔 실행 조건이 바뀌었을 때만 한 줄 추가)
+    record_run(params)                                   # [v0.8.4] Compare 의 What-if 실행이 끼어도 콘솔 실행을 다시 넣지 않음
+    st.session_state["_console_logged"] = params
 {"Status": page_status, "Orders": page_orders, "Schedule": page_schedule, "Equipment": page_equipment,
- "KPIs": page_kpis, "Run": page_run, "Plates": page_plates}[page]()
+ "KPIs": page_kpis, "Compare": page_compare, "Run": page_run, "Plates": page_plates}[page]()

@@ -6,6 +6,7 @@ MES 콘솔 화면(dashboard/mes_app.py)용 데이터 가공 (UI 없음). 기존 
   console_frames(res, times)                  현황 화면: 3D Replay 와 같은 시각마다 공정 흐름·KPI·납기 위험·이벤트
   orders_frame / batches_frame / plate_layout / plate_capacity   주문 · 일정 · 플레이트 배치 화면 표
   views_payload(res)                          현황 화면 창(주문 장부 · 일정 · 장비 월, v0.8.0)과 판 · 부품(plates_payload, v0.8.1) 데이터
+  compare_table · paired_compare · replicate · report_compare   Compare 화면 (v0.8.4): 두 실행 비교 · 같은 시드 반복 실행 · 보고서 숫자
 
 화면 글자는 모두 영어 (기존 대시보드와 통일).
 """
@@ -936,3 +937,136 @@ def plates_payload(res):
                        _r(layer_start(res, b)), running.get(b.batch_id) or None])
     cat = {k: [v.get("name", k), v.get("resin", "")] for k, v in (cfg.PART_CATALOG or {}).items()}
     return {"plates": plates, "catalog": cat, "plateSide": _r(side), "layerMm": layer, "supportMm": SUPPORT_MM}
+
+
+# ------------------------------------------------------------------ [v0.8.4] Compare 화면: 두 실행 비교 · 반복 실행
+# (키, 화면 이름, 표시 종류, 좋은 방향: +1 클수록 좋음 · -1 작을수록 좋음 · 0 좋고 나쁨 없음)
+COMPARE_KPIS = (
+    ("on_time_all", "On-time rate", "pct", 1),
+    ("on_time_normal", "On-time (normal)", "pct", 1),
+    ("on_time_urgent", "On-time (urgent)", "pct", 1),
+    ("lead_work_h_mean", "Mean lead time (working h)", "h", -1),
+    ("lead_work_h_p95", "Lead time p95 (working h)", "h", -1),
+    ("throughput_per_week", "Shipped / week", "n", 1),
+    ("wip_mean", "WIP (time-avg)", "n", -1),
+    ("printer_rho", "Printer load ρ", "pct", 0),
+    ("printer_wait_h_mean", "Printer queue wait (h)", "h", -1),
+    ("post_process_workers_wait_h_mean", "Post-process wait (h)", "h", -1),
+    ("mean_batch_size", "Parts per plate", "n", 0),
+    ("rework_share_printed", "Reprint share", "pct", -1),
+)
+_SAME = {"pct": 0.0005, "h": 0.05, "n": 0.005}
+# t 분포 97.5% 분위수 (자유도 -> 값). 반복 30회 이하만 쓰므로 표로 둔다 (scipy 없음)
+_T975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
+         11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131, 16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093,
+         20: 2.086, 21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060, 26: 2.056, 27: 2.052, 28: 2.048, 29: 2.045}
+
+
+def t975(df):
+    return _T975.get(int(df), 1.96) if df >= 1 else float("nan")
+
+
+def _ok(v):
+    return v is not None and v == v
+
+
+def fmt_kpi(kind, v):
+    if not _ok(v):
+        return "–"
+    return f"{v:.1%}" if kind == "pct" else (f"{v:.1f} h" if kind == "h" else f"{v:.2f}")
+
+
+def fmt_delta(kind, d):
+    if not _ok(d):
+        return "–"
+    return f"{d * 100:+.1f} %p" if kind == "pct" else (f"{d:+.1f} h" if kind == "h" else f"{d:+.2f}")
+
+
+def verdict(kind, better, d):
+    """B - A 차이 d 의 판정: 'better' / 'worse' / 'same' / 'changed' (좋고 나쁨이 없는 지표)."""
+    if not _ok(d):
+        return "–"
+    if abs(d) < _SAME[kind]:
+        return "same"
+    if better == 0:
+        return "changed"
+    return "better" if d * better > 0 else "worse"
+
+
+def compare_table(ka, kb):
+    """두 실행의 KPI 딕셔너리 -> 비교 표 (A · B · 차이 B - A · 판정)."""
+    rows = []
+    for key, label, kind, better in COMPARE_KPIS:
+        a, b = ka.get(key), kb.get(key)
+        d = (b - a) if _ok(a) and _ok(b) else float("nan")
+        rows.append({"KPI": label, "A": fmt_kpi(kind, a), "B": fmt_kpi(kind, b), "B − A": fmt_delta(kind, d),
+                     "Verdict": verdict(kind, better, d), "key": key, "a": a, "b": b, "d": d})
+    return pd.DataFrame(rows)
+
+
+def mean_ci(xs):
+    """평균과 95% 신뢰구간 반폭 (t 분포). 값이 1개면 반폭 nan."""
+    xs = [x for x in xs if _ok(x)]
+    n = len(xs)
+    if not n:
+        return float("nan"), float("nan"), 0
+    m = sum(xs) / n
+    if n < 2:
+        return m, float("nan"), n
+    sd = math.sqrt(sum((x - m) ** 2 for x in xs) / (n - 1))
+    return m, t975(n - 1) * sd / math.sqrt(n), n
+
+
+def paired_compare(runs_a, runs_b):
+    """같은 시드로 돌린 A · B 반복 실행(KPI 딕셔너리 목록) -> 지표마다 평균 · 차이의 95% CI (짝지은 비교).
+    차이 CI 가 0 을 포함하지 않으면 'clear', 포함하면 'within noise' (차이가 거의 0 이면 'same')."""
+    rows = []
+    for key, label, kind, better in COMPARE_KPIS:
+        pairs = [(a.get(key), b.get(key)) for a, b in zip(runs_a, runs_b) if _ok(a.get(key)) and _ok(b.get(key))]
+        ma, ha, _ = mean_ci([p[0] for p in pairs])
+        mb, hb, _ = mean_ci([p[1] for p in pairs])
+        md, hd, n = mean_ci([p[1] - p[0] for p in pairs])
+        if not n:
+            sig = "–"
+        elif _ok(hd) and (md - hd > 0 or md + hd < 0):
+            sig = "clear"
+        elif abs(md) < _SAME[kind]:
+            sig = "same"
+        else:
+            sig = "within noise"
+        v = verdict(kind, better, md) if sig == "clear" else ("same" if sig == "same" else "–")
+        ci = f"{fmt_delta(kind, md - hd)} … {fmt_delta(kind, md + hd)}" if _ok(hd) else "–"
+        rows.append({"KPI": label, "A mean": fmt_kpi(kind, ma), "B mean": fmt_kpi(kind, mb), "B − A": fmt_delta(kind, md),
+                     "95% CI of B − A": ci, "Difference": sig, "Verdict": v, "key": key, "d": md, "half": hd, "n": n})
+    return pd.DataFrame(rows)
+
+
+def replicate(params, n, weeks=None):
+    """같은 설정을 시드 seed, seed+1, … 로 n 번 실행 -> KPI 딕셔너리 목록 (Compare 화면 반복 실행).
+    A · B 를 같은 시드로 돌리면 (공통 난수) 차이가 설정 때문인지 우연인지 가를 수 있다."""
+    from src.analysis.kpi import kpis
+    scenario, wk, seed, rule, ov = params
+    weeks = int(weeks or wk)
+    keys = [k for k, *_ in COMPARE_KPIS]
+    out = []
+    for i in range(int(n)):
+        k = kpis(run_ext(scenario, weeks, int(seed) + i, rule, ov))
+        out.append({key: k.get(key) for key in keys})
+    return out
+
+
+def report_compare(figs, a, b):
+    """보고서 숫자 파일(report_figures.json)의 두 시나리오 · 프리셋 -> 비교 표 (30회 평균 · 95% CI, CI 겹침 여부)."""
+    sa, sb = figs["scenarios"][a], figs["scenarios"][b]
+    rows = []
+    for key, label, kind, better in COMPARE_KPIS:
+        fa, fb = sa["kpis"].get(key), sb["kpis"].get(key)
+        if not fa or not fb:
+            continue
+        d = fb["mean"] - fa["mean"]
+        apart = fa["ci_hi"] < fb["ci_lo"] or fb["ci_hi"] < fa["ci_lo"]
+        rows.append({"KPI": label, a: f"{fmt_kpi(kind, fa['mean'])} ({fmt_kpi(kind, fa['ci_lo'])}–{fmt_kpi(kind, fa['ci_hi'])})",
+                     b: f"{fmt_kpi(kind, fb['mean'])} ({fmt_kpi(kind, fb['ci_lo'])}–{fmt_kpi(kind, fb['ci_hi'])})",
+                     "B − A": fmt_delta(kind, d), "CIs": "apart" if apart else "overlap",
+                     "Verdict": verdict(kind, better, d) if apart else ("same" if abs(d) < _SAME[kind] else "–")})
+    return pd.DataFrame(rows)

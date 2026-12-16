@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.8.3** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.8.4** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -31,11 +31,14 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 
 ## MES 콘솔
 
-`dashboard/mes_app.py`. 맨 위에 실행 조건 · 종료 시각, 메뉴 Status · Orders · Schedule · Equipment · KPIs · Run · Plates.
+`dashboard/mes_app.py`. 맨 위에 실행 조건 · 종료 시각, 메뉴 Status · Orders · Schedule · Equipment · KPIs · Compare · Run · Plates.
 
 - **화면 = 모델**: 실행은 보고서와 같은 워밍업 5주 뒤 1–4주를 보여 준다(빈 공장에서 시작하지 않음, 날짜는 처음부터 세서 Day 36 부터).
   모든 화면의 납기 준수율 · 리드타임(근무시간) · 부하율 · 바쁨 % 는 `src/analysis/kpi.py` 와 같은 정의이고, KPIs 화면에 이 실행과
   보고서 숫자(30회 × 100주 평균 ± 95% CI, Stress 는 300주)를 나란히 보여 준다. 몇 주짜리 1회 실행은 표본 하나라 결론은 보고서 숫자로.
+- **Compare**: 조건을 바꿔 바로 비교. What-if(시나리오 · 프리셋을 지금 실행과 같은 기간 · 시드로 실행), 실행 기록의 두 실행을
+  나란히(설정 차이, KPI 차이 B − A 와 좋아짐 / 나빠짐, 단계별 시간 · 자원 그래프), 같은 시드로 5–30회 반복해 차이의 95% 신뢰구간
+  (0 을 포함하지 않으면 'clear' = 설정 때문인 차이), 보고서 숫자(30회 × 100주)의 두 시나리오 비교(CI 가 겹치는지).
 - **Status**: 가운데 3D 공장(three.js) / 2D 평면도, 왼쪽 성과 · 공정 흐름, 오른쪽 조치 필요 알람 · 납기 임박 · 이벤트,
   아래 설비 상태 줄 · 재생 · 타임라인. 모든 패널이 같은 재생 시각을 따른다.
 - **3D 위 창**: Orders(주문 장부 + 주문별 공정 진행 · 부품 3D), Schedule(설비 · 사람 간트), Equipment(설비 · 작업자 카드),

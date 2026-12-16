@@ -13,7 +13,7 @@ from src.model.simulation import VPPSimulation
 LOGIC_OVERRIDES = dict(
     ORDER_SOURCE="csv", ORDER_CSV_PATH="data/sample_orders.csv", WARMUP_TIME=0, SIMULATION_TIME=10_000,
     USE_WORK_CALENDAR=False, BREAKDOWN_ENABLED=False, INSPECTION_FAILURE_RATE=0.0, PRINT_FAILURE_RATE=0.0,
-    REWORK_ENABLED=False, CLEANING_LIQUID_CHANGE_EVERY_LOADS=None,
+    REWORK_ENABLED=False, CLEANING_LIQUID_CHANGE_EVERY_LOADS=None, MAINTENANCE_WORKER_COUNT=0,
     BUILD_PLATE_MAX_PARTS=4, BUILD_PLATE_AREA_MM2=None, BATCH_FILL_RATIO=None,
     BATCH_MAX_WAIT_TIME=("const", 24, "h"),
     WASHING_LOAD_CAPACITY=2, UV_CURING_LOAD_CAPACITY=2,
@@ -31,6 +31,7 @@ LOGIC_OVERRIDES = dict(
     PART_CATALOG=None, PART_TIME_SIZE_SCALING=None,
     # [v0.7.0] 생긴·바뀐 설정: 손계산은 예전 조건 (판 무한, 셋업에 사람 없음, 통 교체 없음)
     SPARE_BUILD_PLATFORMS=None, BUILD_SETUP_WORKER=None, VAT_CHANGE_TIME=None, BATCH_CLOSE_WHEN_PRINTER_FREE=False,
+    DRYING_TIME=None,                                          # [v0.7.4] 세척 뒤 바로 UV (손계산)
 )
 
 
@@ -45,7 +46,8 @@ LEGACY_SMALL_PARTS = dict(
     VPP_BUILD_TIME_MODE="height", LAYER_THICKNESS_MM=0.05,   # [v0.7.0] 예전 출력시간 방식 고정
     SPARE_BUILD_PLATFORMS=None, BUILD_SETUP_WORKER=None, VAT_CHANGE_TIME=None, PRINT_FAILURE_RATE=0.0,
     BATCH_CLOSE_WHEN_PRINTER_FREE=False, BATCH_MAX_WAIT_TIME=("const", 8, "h"),   # [v0.7.3] 예전 T 고정
-    UV_CURING_TIME=("tri", 10, 15, 25, "min"),
+    UV_CURING_TIME=("tri", 10, 15, 25, "min"), DRYING_TIME=None,
+    MAINTENANCE_WORKER_COUNT=0,                                # [v0.7.4] 수리 · PM 에 사람 없음 (예전)
 )
 
 

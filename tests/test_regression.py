@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 회귀 테스트 (느림, 기본 실행에서 제외): 가정값(parameters.py)으로 돌린 결과가
-가정값 로그의 최종 검증값 범위 안에 있는지 확인. 가정값을 바꾸면 여기 기대 범위도 함께 갱신할 것.
+재보정 때 확인한 값 범위 안에 있는지 확인. 가정값을 바꾸면 여기 기대 범위도 함께 갱신할 것.
 
 실행:  python -m pytest -m slow
-기준:  가정값 로그 '최종 하류 인력 재검증' 30회 반복 결과 (단일 run 변동을 감안해 ±2~3%p 여유)
+기준:  v0.7.4 재보정 · 10회 반복 결과 (단일 run 변동을 감안해 ±2–3%p 여유)
 """
 import pytest
 
@@ -22,14 +22,16 @@ from src.model.simulation import VPPSimulation
 #   · 출력 8.3~9.2h · 리드타임 24~32 근무h · 재출력 0.03~0.05
 #   [v0.7.3] T 8h -> 0h, λ 8.12. 10회 반복 평균 (calibrate): ρ 0.797 · JA 0.066 · 후가공 0.242 · 검사 0.046 · 판당 1.51
 #            · 출력 37.9h · 리드타임 37.1 근무h. v0.7.0 범위: JA 0.045–0.07 · 판당 1.6–2.2 · 출력 42–51h · 리드타임 36–56
+#   [v0.7.4] 셋업은 근무 구간 안에서만 · 건조 30분, λ 8.25. 10회 반복 평균 (calibrate): ρ 0.795 · JA 0.064 · 후가공 0.245
+#            · 검사 0.047 · 판당 1.60 · 출력 40.2h · 리드타임 41.2 근무h. v0.7.3 범위: 판당 1.3–1.75 · 출력 33–43h · 리드타임 28–48
 EXPECTED_NORMAL = {
     "printer_rho": (0.75, 0.85),
     "util_job_assignment_workers": (0.05, 0.085),
     "util_post_process_workers": (0.21, 0.28),
     "util_quality_inspectors": (0.035, 0.06),
-    "mean_batch_size": (1.3, 1.75),
-    "mean_build_time_h": (33.0, 43.0),
-    "lead_work_h_mean": (28.0, 48.0),
+    "mean_batch_size": (1.4, 1.9),
+    "mean_build_time_h": (35.0, 47.0),
+    "lead_work_h_mean": (32.0, 56.0),
     "rework_share_printed": (0.045, 0.08),
 }
 

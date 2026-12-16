@@ -292,7 +292,7 @@ def worker_inputs():
                 can[s_] = True
     missing = [label for role, _, label in data.WORKER_ROLES[:3] if not can[role]]
     total = sum(counts)
-    ids = ", ".join(f"{p}×{n}" for p, n in zip(("JA", "PP", "QI", "PK"), counts) if n)
+    ids = ", ".join(f"{p}×{n}" for p, n in zip(("JA", "PP", "QI", "PK", "MT"), counts) if n)
     st.caption(f"Team: **{total} people** ({ids or 'none'})"
                + (" · packing is done by inspectors (no one can pack)" if not (can["packers"]) else ""))
     if missing:
@@ -309,7 +309,7 @@ def worker_inputs():
 def workers_text(w):
     """캡션용 작업자 설정 요약 (예: 'Pooled · 7 people (JA 3 · PP 3 · QI 1) · walk 1 / carry 0.8 m/s · PP2 ×0.8')."""
     counts, walk, carry, _, ov, mode = w
-    short = ("JA", "PP", "QI", "PK")
+    short = ("JA", "PP", "QI", "PK", "MT")
     role_short = {role: p for (role, _, _), p in zip(data.WORKER_ROLES, short)}
     text = (f"{MODE_LABELS[mode].split(' — ')[0]} · {sum(counts)} people ("
             + " · ".join(f"{p} {n}" for p, n in zip(short, counts) if n) + f") · walk {walk:g} / carry {carry:g} m/s")

@@ -63,6 +63,9 @@ _PROCESS = {
     "PRINT_FAILED": "VPP Build",
     "PART_REMOVAL": "Part Removal",
     "WASHING": "Washing",
+    "DRYING": "Washing",
+    "EQUIPMENT_REPAIR": "VPP Build",           # [v0.7.4] 정비 인력의 수리 · PM. 실제 공정 열은 그 설비의 공정으로 기록
+    "EQUIPMENT_PM": "VPP Build",                       # [v0.7.4] 세척 뒤 건조 (세척실 선반, 사람 · 설비 없음) -> 세척 공정에 포함
     "UV_CURING": "UV Curing",
     "SUPPORT_REMOVAL": "Support Removal",
     "SURFACE_TREATMENT": "Surface Treatment",

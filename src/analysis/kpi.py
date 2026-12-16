@@ -264,8 +264,11 @@ def kpis(res):
     # 프린터: 주당 출력시간, 부하율 ρ (정의 B = 주당 출력시간 / 유효 처리용량)
     pbusy = sum(max(0.0, min(e, t1) - max(s, t0)) for r, s, e, _ in res.log.busy if r == "vpp_printers")
     k["printer_busy_h_per_week"] = pbusy / weeks if weeks else nan
-    capw = cfg.PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK
-    k["printer_rho"] = k["printer_busy_h_per_week"] / capw if capw else nan
+    capw = cfg.printer_capacity_h_per_week               # [v0.7.4] 프린터 대수에 비례해 맞춘 유효용량
+    if capw:
+        k["printer_rho"] = k["printer_busy_h_per_week"] / capw
+    else:                                                # 프린터 0대 = 출력 0 -> ρ 0, 용량 미설정 = 생략
+        k["printer_rho"] = 0.0 if capw == 0 and k["printer_busy_h_per_week"] == 0 else nan
 
     # 배치
     bs = [b for b in res.batches if b.closed_time is not None and b.closed_time >= t0]
@@ -351,6 +354,9 @@ def kpis(res):
         k[f"{name}_down_h_per_week"] = d["down_h"] / weeks if weeks else nan
         if name == "washing":
             k["washing_liquid_changes_per_week"] = d["clean"] / weeks if weeks else nan
+            vol = cfg.CLEANING_LIQUID_VOLUME_L
+            if vol is not None:                                  # [v0.7.4] 세척액(IPA) 사용량 = 교체 횟수 x 탱크 용량
+                k["washing_liquid_L_per_week"] = k["washing_liquid_changes_per_week"] * vol
 
     # AMR: 호출 대기 (요청 -> 배정), 운반 횟수
     aq = [b - a for a, b in getattr(res, "amr_queue", []) if a >= t0 and b is not None]
@@ -413,7 +419,8 @@ def print_summary(res, show_batches=None):
     if res.cfg.ORDER_SOURCE == "random":
         print(f"프린터 부하율 ρ(정의 B) {k['printer_rho']:.1%} | 평균 배치 {k['mean_batch_size']:.1f}건 · "
               f"출력 {k['mean_build_time_h']:.2f}h | 재출력 비중 {k['rework_share_printed']:.2%} | "
-              f"레진 {k['resin_L_per_week']:.2f} L/주")
+              f"레진 {k['resin_L_per_week']:.2f} L/주"
+              + (f" | 세척액 {k['washing_liquid_L_per_week']:.1f} L/주" if "washing_liquid_L_per_week" in k else ""))
     short = [r["order_id"] for r in orders if r["status"] == "SHORT"]
     if short:
         print(f"일부 폐기(SHORT) 주문: {short}")

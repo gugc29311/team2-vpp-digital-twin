@@ -26,7 +26,7 @@ from collections import Counter, defaultdict
 from src.resources.resources import role_of
 
 EPS = 1e-6
-HUMANS = ("job_assignment_workers", "post_process_workers", "quality_inspectors", "packers")
+HUMANS = ("job_assignment_workers", "post_process_workers", "quality_inspectors", "packers", "maintenance_workers")
 MACHINE_STARTS = ("VPP_BUILD_START", "WASHING_START", "UV_CURING_START")
 
 
@@ -164,6 +164,8 @@ def check_process_order(res):
         before(f"{bid} 출력 종료 -> 탈거 시작", last(ev, "VPP_BUILD_END"), first(ev, "PART_REMOVAL_START"))
         before(f"{bid} 탈거 종료 -> 세척 시작", last(ev, "PART_REMOVAL_END"), first(ev, "WASHING_START"))
         before(f"{bid} 세척 종료 -> UV 시작", last(ev, "WASHING_END"), first(ev, "UV_CURING_START"))
+        before(f"{bid} 세척 종료 -> 건조 시작", last(ev, "WASHING_END"), first(ev, "DRYING_START"))   # [v0.7.4]
+        before(f"{bid} 건조 종료 -> UV 시작", last(ev, "DRYING_END"), first(ev, "UV_CURING_START"))
     for pid, ev in part_ev.items():
         bid = part_batch.get(pid)
         uv_end = last(batch_ev[bid], "UV_CURING_END") if bid in batch_ev else None

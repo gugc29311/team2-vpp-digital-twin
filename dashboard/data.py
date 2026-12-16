@@ -37,6 +37,7 @@ RESOURCE_LABELS = {
     "quality_inspectors": "Quality inspector",
     "packers": "Packer",
     "printer_operators": "Printer operator",
+    "maintenance_workers": "Maintenance technician",
     "amrs": "AMR (transport robot)",
 }
 # 자원 이름 -> kpis() 의 대기 KPI 접두어
@@ -65,7 +66,8 @@ def scenario_limits(scenario):
 WORKER_ROLES = (("job_assignment_workers", "JOB_ASSIGNMENT_WORKER_COUNT", "Job assignment"),
                 ("post_process_workers", "POST_PROCESS_WORKER_COUNT", "Post-processing"),
                 ("quality_inspectors", "QUALITY_INSPECTOR_COUNT", "Inspection"),
-                ("packers", "PACKER_COUNT", "Packing"))
+                ("packers", "PACKER_COUNT", "Packing"),
+                ("maintenance_workers", "MAINTENANCE_WORKER_COUNT", "Maintenance"))
 # 사람 명단 표의 '할 수 있는 일' 체크 열 (역할, 열 이름)
 SKILL_COLUMNS = (("job_assignment_workers", "Job assign"), ("post_process_workers", "Post-process"),
                  ("quality_inspectors", "Inspect"), ("packers", "Pack"))
@@ -592,6 +594,6 @@ def summarize(res):
         "n_orders": len(res.orders),
         "n_batches": len(res.batches),
         "arrival_rate": res.cfg.arrival_rate_per_week,
-        "printer_capacity_h": res.cfg.PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK,
+        "printer_capacity_h": res.cfg.printer_capacity_h_per_week,
         "limits": {key: res.cfg.values[key] for key in LIMIT_KEYS},
     }

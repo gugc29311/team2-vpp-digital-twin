@@ -258,13 +258,16 @@ class VPPSimulation:
         yield self.env.timeout(delay)
         self._log(self.env.now, "MACHINE", unit.name, event, unit.name, detail, process=self._UNIT_PROCESS[unit.kind])
 
-    def _work(self, res_name, tasks, entity_type, entity_id, ref=None, process=None, on_start=None):
+    def _work(self, res_name, tasks, entity_type, entity_id, ref=None, process=None, on_start=None,
+              fit_window=False):
         """
         작업자 1명을 잡고 tasks=[(작업명, 근무시간 h), ...] 를 순서대로 수행 (한 번의 점유).
         대기열(역할 단위, FIFO) -> 빈 사람 배정(개인 ID) -> 작업. 이벤트 resource 열 = 개인 ID.
         점유 구간은 역할 단위(가동률, busy)와 개인 단위(person_busy) 둘 다 기록.
         ref / process: 이벤트 로그 order_id · process 열 (_log 참고).
         on_start: 첫 작업이 실제로 시작되는 순간 호출 (설비 상태 Setup 전환용 — 기록만).
+        fit_window: True 면 첫 작업은 지금 근무 구간(점심 전 · 퇴근 전) 안에 끝날 때만 시작하고,
+                    아니면 다음 근무 구간 시작까지 기다림 [v0.7.4 출력 셋업: 퇴근 직전에 시작해 사람 없이 끝나지 않게]
         """
         t_req = self.env.now
         wait_rec = [res_name, t_req, None]
@@ -281,6 +284,8 @@ class VPPSimulation:
                 if walked is not None and wait_rec[2] is None:
                     wait_rec[2] = walked                          # 대기 = 요청 -> 이 작업자가 움직이기 시작
                 yield from self.cal.wait_open(self.env)          # 근무시간이 될 때까지 대기한 뒤 기록
+                if fit_window and i == 0:
+                    yield from self._wait_fit(hours)
                 start = self.env.now
                 wait = 0.0
                 if wait_rec[2] is None:
@@ -299,6 +304,20 @@ class VPPSimulation:
                     self.worker_loc[who] = b
         finally:
             self._release(who, slot_role, slot, res_name, t_got)
+
+    def _wait_fit(self, hours):
+        """[v0.7.4] hours 가 지금 근무 구간 안에 다 들어갈 때까지 다음 구간 시작으로 넘김 (구간보다 긴 일은 그냥 시작)."""
+        cal = self.cal
+        if not hasattr(cal, "left_in_window") or hours > max(e - s for s, e in cal.windows) + 1e-9:
+            return
+        while True:
+            left = cal.left_in_window(self.env.now)
+            if left >= hours - 1e-9:
+                return
+            # 구간 끝까지 넘김. 근무 시작 1e-9h 직전처럼 wait_open 이 '열림'으로 보고 돌아오는 경계에서도
+            # 시간이 꼭 흐르게 최소 EPS 만큼은 진행 (안 그러면 timeout(0) 무한 반복)
+            yield self.env.timeout(max(left, cal.EPS))
+            yield from cal.wait_open(self.env)
 
     # ---- 작업자 확보 · 반납 (다기능 작업자 지원 포함)
     def _acquire(self, res_name, dest):
@@ -537,7 +556,14 @@ class VPPSimulation:
             else:
                 self._log(self.env.now, "MACHINE", unit.name, f"{name}_END", unit.name, process=proc)
 
-        yield from unit.service(self.env, self.cal, self.cfg.MAINTENANCE_IN_WORK_HOURS_ONLY, on_event)
+        do = None
+        if self.res.can_do("maintenance_workers"):
+            # [v0.7.4] 정비 인력이 와서 수리 · PM (사람을 기다리는 동안도 설비는 Down / Maintenance, 근무시간에만)
+            task = {"fail": "EQUIPMENT_REPAIR", "pm": "EQUIPMENT_PM"}
+
+            def do(kind, hours):
+                yield from self._work("maintenance_workers", [(task[kind], hours)], "WORKER", unit.name, None, proc)
+        yield from unit.service(self.env, self.cal, self.cfg.MAINTENANCE_IN_WORK_HOURS_ONLY, on_event, do)
         self._phase(unit, "Idle", log=False)                    # *_END 이벤트가 이미 Idle 을 뜻함
         yield pool.put(unit)
 
@@ -751,12 +777,13 @@ class VPPSimulation:
         unit.resin = b.material
         # [v0.7.0] 셋업 담당자: 그 사람이 와서 셋업을 시작하는 순간 출력 시작 (그동안 프린터 Waiting).
         #   사람은 셋업 시간(근무시간) 동안 점유. 프린터 쪽 출력시간·이벤트 순서는 예전과 같음
+        #   [v0.7.4] SETUP_WITHIN_SHIFT: 근무 구간 안에 끝나는 셋업만 시작 (퇴근 · 점심 직전이면 다음 구간에)
         role = c.BUILD_SETUP_WORKER
         if role is not None and b.setup_time > 0 and not self.printer_only and self.res.can_do(role):
             started = env.event()
             # ref=None: 셋업은 사람·설비 일 -> 주문 상태(출력 중)를 덮어쓰지 않음
             env.process(self._work(role, [("BUILD_SETUP", b.setup_time)], "BATCH", b.batch_id, None, "VPP Build",
-                                   on_start=started.succeed))
+                                   on_start=started.succeed, fit_window=c.SETUP_WITHIN_SHIFT))
             yield started
         b.print_start, b.printer = env.now, unit.name
         self._log(env.now, "BATCH", b.batch_id, "VPP_BUILD_START", unit.name,
@@ -817,6 +844,13 @@ class VPPSimulation:
         yield from self._reserve("uv", b, len(good))
         yield from self._machine_stage(b, good, "washing_machines", c.WASHING_LOAD_CAPACITY,
                                        c.WASHING_TIME, "WASHING", "W", "2_TO_WASHING")
+        # [v0.7.4] 세척 뒤 건조 (IPA 증발, 세척실 선반에서 사람 · 설비 없이 달력 시간). None = 바로 UV
+        #   이벤트 로그에 DRYING_START / END (공정 = Washing) -> 주문 추적 · 시각 조회에서 건조 중으로 보임
+        if c.DRYING_TIME is not None:
+            dry = self._t(c.DRYING_TIME)
+            self._log(self.env.now, "BATCH", b.batch_id, "DRYING_START", "", f"{dry:.2f}h", good)
+            yield self.env.timeout(dry)
+            self._log(self.env.now, "BATCH", b.batch_id, "DRYING_END", "", "", good)
         yield from self._machine_stage(b, good, "uv_curing_machines", c.UV_CURING_LOAD_CAPACITY,
                                        c.UV_CURING_TIME, "UV_CURING", "U", "3_TO_UV")
 
@@ -891,7 +925,7 @@ class VPPSimulation:
             self._held[key] -= give
 
     def _record_print(self, b):
-        """출력 시작 시점 기록: 출력 부품(재출력 비중), 레진 소모 [공통3]."""
+        """출력 시작 시점 기록: 출력 부품(재출력 비중), 레진 소모."""
         c = self.cfg
         for p in b.parts:
             self.printed_parts.append((self.env.now, p.gen > 0))

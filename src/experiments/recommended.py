@@ -29,7 +29,9 @@ from src.model.simulation import VPPSimulation
 SCENARIOS = ("Normal", "Stress")
 CONFIGS = {"base": {}, "+limits": dict(LIMITS), "Recommended": dict(RECOMMENDED),
            **{f"Rec+urgent_plates_{t}": {**RECOMMENDED, **over} for t, over in URGENT_PLATES.items()},
-           "Rec+saturday": {**RECOMMENDED, "WORK_DAYS": 6}}
+           "Rec+saturday": {**RECOMMENDED, "WORK_DAYS": 6},
+           # 퇴근 직전 셋업을 잔업으로 마치고 밤새 출력하는 경우 (v0.7.3 까지의 규칙, 인터뷰 Q11 답에 따라)
+           "Rec+overtime_setup": {**RECOMMENDED, "SETUP_WITHIN_SHIFT": False}}
 METRICS = [("on_time_all", "on-time", True), ("on_time_urgent", "urgent", True), ("on_time_normal", "normal", True),
            ("lead_calendar_h_mean", "lead cal h", False), ("throughput_per_week", "thru/wk", False),
            ("printer_rho", "printer ρ", True), ("mean_batch_size", "parts/plate", False),
@@ -47,8 +49,9 @@ def build_cfg(scenario, overrides, weeks=None):
     return base.replace(ORDER_SOURCE="random", SCENARIO=scenario, **extra, **overrides)
 
 
-def run(reps=30, weeks=None, scenarios=SCENARIOS, jobs=2, configs=CONFIGS):
-    rows, keys = [], [m for m, _, _ in METRICS]
+def run(reps=30, weeks=None, scenarios=SCENARIOS, jobs=2, configs=CONFIGS, extra_keys=()):
+    """extra_keys = METRICS 외에 평균을 낼 KPI (sensitivity.py 가 작업자 가동률에 씀)."""
+    rows, keys = [], [m for m, _, _ in METRICS] + list(extra_keys)
     for sc in scenarios:
         for name, over in configs.items():
             cfg = build_cfg(sc, over, weeks)

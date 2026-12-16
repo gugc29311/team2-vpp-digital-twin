@@ -35,8 +35,9 @@ def base_res():
 
 
 def test_defaults_reproduce_old_model(base_res):
-    """명시적으로 기본값을 넣어도 (대시보드 경로 포함) 결과·이벤트 로그가 그대로."""
-    d = data.default_workers()
+    """명시적으로 기본값을 넣어도 (대시보드 경로 포함) 결과·이벤트 로그가 그대로.
+    BASE 는 LEGACY_SMALL_PARTS(정비 인력 0명)라 parameters.py 기본(1명)이 아닌 BASE 설정의 작업자 튜플로 왕복."""
+    d = data.workers_key(base_res.cfg)
     again = _run(**data.worker_overrides(d))
     assert _events(again) == _events(base_res)
     assert base_res.worker_home["PP1"] == "Post-processing Room" and base_res.worker_home["QI1"] == "Inspection Room"

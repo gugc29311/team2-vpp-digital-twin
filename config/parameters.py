@@ -11,9 +11,9 @@ VPP Digital Twin - 시뮬레이션 기본 파라미터 (기본값 모음)
      SimConfig.from_parameters().replace(...) 로 값을 바꿔서 실행한다.
 
 값의 출처
-  - [n번] / [공통n] = 가정값 로그(vpp-assumptions-log.md)의 해당 절. 근거·검증 결과는 로그 참고.
-  - [권장안] = 로그 검토 후 바꾼 값 (T=8h → v0.7.3 에서 0h, 같은 형상 재출력, Build Prep=0) — 로그에 반영 필요.
-  - ⚠️ 표시는 로그에서 '인터뷰 확인 필요'로 남은 값.
+  - 값마다의 출처 종류(명세서 · 공개 자료 · 추정 · 역산 · 실험 · 임의)와 근거는 outputs/VPP_가정값_근거표.md 에 정리.
+  - ⚠️ 표시는 인터뷰로 확인해야 하는 값.
+  - 추정값을 ±30% 바꿔도 결론이 그대로인지: python -m src.experiments.sensitivity
 
 시간 기준 (중요)
   - USE_WORK_CALENDAR = True: 시계는 달력시간 (t=0 = 월요일 09:00).
@@ -22,7 +22,7 @@ VPP Digital Twin - 시뮬레이션 기본 파라미터 (기본값 모음)
 """
 
 # =========================================================
-# Simulation  [공통5]
+# Simulation
 # =========================================================
 TIME_UNIT = "hour"
 WEEK_H = 168                         # 달력 1주
@@ -52,14 +52,20 @@ SCENARIO = "Normal"
 #   [v0.7.3 재보정] 판 확정 대기 T 8h -> 0h (판당 부품이 줄어 출력 횟수가 늘어남). 같은 기준(프린터 ρ 80/92/97%):
 #   ρ 79.7% / 91.6% / 97.2% · 후가공 작업자 24.2% / 28.5% / 30.7% · 판당 1.5 / 2.1 / 3.0 개 · 납기 73.0% / 50.7% / 28.5%
 #   (v0.7.0 값: {"Normal": 8.24, "High Demand": 9.72, "Stress": 10.42} — T 8h)
-SCENARIO_ARRIVAL_RATES = {"Normal": 8.12, "High Demand": 9.63, "Stress": 10.48}
+#   [v0.7.4 재보정] 셋업은 근무 구간 안에 끝날 때만 시작 (SETUP_WITHIN_SHIFT) + 세척 뒤 건조 30분 (DRYING_TIME).
+#   같은 기준(프린터 ρ 80/92/97%, --jobs 1): ρ 79.5% / 91.6% / 97.0% · 후가공 작업자 24.5% / 28.9% / 31.0%
+#   · 판당 1.6 / 2.4 / 3.4 개 · 납기 68.3% / 40.2% / 16.9%
+#   (v0.7.3 값: {"Normal": 8.12, "High Demand": 9.63, "Stress": 10.48} — 퇴근 직전 셋업도 시작, 건조 없음)
+#   [v0.7.4 정비 인력 1명 추가 후 재확인] λ 8.32 / 9.90 / 10.95, ρ 80.1% / 91.9% / 96.7%, 용량 274.7 그대로
+#   -> 차이가 0.1건/주 미만(재보정 반복 오차 안)이라 위 값 유지
+SCENARIO_ARRIVAL_RATES = {"Normal": 8.25, "High Demand": 9.81, "Stress": 10.88}
 ORDER_ARRIVAL_RATE_PER_WEEK = None   # None = SCENARIO 값 사용. 숫자를 넣으면 그 값으로 덮어씀
 # 도착간격 = Exp(평균 = 주당 근무시간 / λ) — 근무시간에만 도착 (random 모드)
 
-ORDER_QUANTITY = ("const", 1)                      # [공통7] 주문 1건 = 부품 1개 ⚠️
+ORDER_QUANTITY = ("const", 1)                      # 주문 1건 = 부품 1개 ⚠️
 # 예전 소형 부품 가정 (PART_CATALOG = None 일 때만 사용). 2026-12-14 부터 기본은 아래 PART_CATALOG
-ORDER_AREA_MM2 = ("uniform", 400, 1600)            # [1번] 부품 바닥 면적 (20×20~40×40 mm)
-ORDER_HEIGHT_MM = ("tri", 20, 40, 80)              # [4번] 부품 높이
+ORDER_AREA_MM2 = ("uniform", 400, 1600)            # 부품 바닥 면적 (20×20–40×40 mm)
+ORDER_HEIGHT_MM = ("tri", 20, 40, 80)              # 부품 높이
 
 # 부품 카탈로그 [2026-12-14 변경: 소형 부품 가정 -> 링크솔루션 SLA 주문 유형]  ⚠️ 크기·비율은 추정, 인터뷰 확인
 #   주문마다 종류를 share 비율로 고르고, 그 종류의 바닥 가로·세로(uniform)·높이(tri)를 뽑음. 면적 = 가로 × 세로.
@@ -87,34 +93,36 @@ PART_CATALOG = {
                       "width_mm": ("uniform", 30, 120), "depth_mm": ("uniform", 20, 100),
                       "height_mm": ("tri", 15, 40, 100)},
 }
-ORDER_MATERIALS = {"Resin_A": 1.0}                 # [공통7] 단일 레진 (PART_CATALOG 가 없거나 MATERIAL_FROM_CATALOG=False 일 때)
+ORDER_MATERIALS = {"Resin_A": 1.0}                 # 단일 레진 (PART_CATALOG 가 없거나 MATERIAL_FROM_CATALOG=False 일 때)
 # [v0.7.0] 레진 호환성 [명세서 8절 Resin compatibility]: 주문 레진 = 부품 종류의 resin (카탈로그 4종 Clear·ABS-like·White·Tough,
 #   링크솔루션 SLA 페이지 Clear-1·ABS-Like·White-6·Tough-1). 같은 레진끼리만 한 판(BATCH_SAME_MATERIAL_ONLY).
 #   False = 예전처럼 ORDER_MATERIALS 에서 추출 (v0.6.0: 1종 -> 모든 레진이 한 판에 섞였음)
 MATERIAL_FROM_CATALOG = True
-URGENT_PROBABILITY = 0.10                          # [공통7] 긴급 10% ⚠️
+URGENT_PROBABILITY = 0.10                          # 긴급 10% ⚠️
 # [2026-12-14 변경: 2배] 링크솔루션 SLA 페이지 제작기간 4~10일 -> 일반 Tri(4,6,10) 근무일. 긴급도 같은 비율(×2)
 #   (예전: 일반 ("tri", 16, 24, 40, "h") = Tri(2,3,5) 근무일, 긴급 ("tri", 4, 8, 16, "h") = Tri(0.5,1,2) 근무일)
-DUE_DATE_SLACK_NORMAL = ("tri", 32, 48, 80, "h")   # [공통7] 근무시간 = Tri(4,6,10) 근무일
+DUE_DATE_SLACK_NORMAL = ("tri", 32, 48, 80, "h")   # 근무시간 = Tri(4,6,10) 근무일
 # [v0.7.0 변경] 긴급 Tri(1,2,4) -> Tri(2,3,5) 근무일: 출력이 느려진 뒤 '빈 공장' 리드타임이 근무 19h(중앙)·38h(90%)라
 #   예전 긴급 여유(최빈 16h)로는 기다림이 전혀 없어도 절반 가까이 못 지킴. 긴급 = 빈 공장에서 걸리는 시간 정도로 잡음.
 #   일반 Tri(4,6,10) 근무일은 빈 공장 90% 값(약 4.7 근무일)보다 커서 유지 (python -m src.experiments.calibrate, 2026-12-16)
 #   [v0.7.3] T = 0 뒤 빈 공장 리드타임 근무 10.7h(중앙) · 28.1h(90%) -> 긴급 Tri(2,3,5) 는 90% 값보다 커서 그대로 둠
-DUE_DATE_SLACK_URGENT = ("tri", 16, 24, 40, "h")   # [공통7] 근무시간 = Tri(2,3,5) 근무일 ⚠️
+DUE_DATE_SLACK_URGENT = ("tri", 16, 24, 40, "h")   # 근무시간 = Tri(2,3,5) 근무일 ⚠️
 # [v0.7.2] 납기 여유를 세는 달력 = 고객 영업일 (월–금 09–18, 하루 8h). 공장 근무시간(WORK_DAYS · WORK_WINDOWS)을
 #   바꿔도 고객이 받는 납기 날짜는 그대로 -> 토요일 근무 · 근무 연장 비교가 공정해짐. 기본 근무시간에서는 예전과 결과 같음.
 #   None = 예전처럼 공장 근무 달력으로 셈
 DUE_DATE_CALENDAR = {"days": 5, "windows": [(9.0, 12.0), (13.0, 18.0)]}
 
 # =========================================================
-# Equipment  [4 · 6 · 7번]
+# Equipment
 # =========================================================
+# [v0.7.4] 회사소개서 기준 SLA 장비 44대 (SL-1500 10 · SL-2300 6 · 800 mm급 SLA 28). 모델은 그중 레진 출력 셀 1개를
+#   프린터 2대로 줄인 가정 (판 크기는 공식 사양이 있는 SL-600 600 x 600 mm). 대수 · 기종은 인터뷰로 확인 ⚠️
 VPP_PRINTER_COUNT = 2                # ⚠️ 인터뷰 최우선
 WASHING_MACHINE_COUNT = 1
 UV_CURING_MACHINE_COUNT = 1
 
 # =========================================================
-# Build plate / batch formation  [3번]
+# Build plate / batch formation
 #   배치 확정: 면적 채움률(S) 또는 최장 대기(T) 중 먼저. 같은 재료끼리, 도착 순서대로 채움.
 # =========================================================
 BUILD_PLATE_MAX_PARTS = None         # 부품 수 상한 없음 (면적 기준)
@@ -127,7 +135,7 @@ BATCH_FILL_RATIO = 0.70              # S = 252,000 mm² (비율은 그대로)
 PLATE_PART_GAP_MM = 5
 # [v0.7.3] T 8h -> 0h: 프린터가 비면 그때까지 모인 판을 바로 올림 (채움률 S 에 닿으면 프린터와 상관없이 확정은 그대로).
 #   8h 는 출력이 4–9h 이던 때 정한 값. T 비교 (python -m src.experiments.batch_wait, 30회 x 100주):
-#   T = 0 이 가장 좋음 — T 8h -> 0h 이면 납기 Normal 66.2 -> 74.5%, Stress 27.4 -> 29.8%, 판당 1.9 -> 1.5개
+#   T = 0 이 가장 좋음 — T 8h -> 0h 이면 납기 Normal 59.6 -> 67.2%, Stress 13.1 -> 16.0%, 판당 2.0 -> 1.6개 (v0.7.4 재측정)
 #   기다리는 동안 프린터가 놀고, 판에 더 모아도 출력시간이 그만큼 길어져 얻는 것이 없음
 #   ⚠️ 인터뷰: 프린터가 비었을 때 판이 덜 차도 바로 올리나? 얼마나 기다리나?
 BATCH_MAX_WAIT_TIME = ("const", 0, "h")   # T = 근무시간 (0 = 프린터가 비는 즉시)
@@ -167,8 +175,8 @@ UV_BUFFER_PARTS = None
 # =========================================================
 # Processing time   (단위) 주문당 / 배치당 / 로드당 / 부품당
 # =========================================================
-JOB_ASSIGNMENT_TIME = ("tri", 2, 5, 12, "min")      # [2번] 주문당 ⚠️
-BUILD_PREPARATION_TIME = ("const", 0, "h")          # 배치당 [권장안: 로그에 별도 정의 없음 — 준비는 출력 셋업 0.5h 에 포함]
+JOB_ASSIGNMENT_TIME = ("tri", 2, 5, 12, "min")      # 주문당 ⚠️
+BUILD_PREPARATION_TIME = ("const", 0, "h")          # 배치당 [별도 정의 없음 — 준비는 출력 셋업 0.5h 에 포함]
 
 # [v0.7.0] 출력시간 방식
 #   "scan"   = 셋업 + 층수 x 리코팅 + 레이저 스캔(부품 면적 비례). SL-600 은 레이저 SLA 라 층마다 레이저가 부품 단면을
@@ -177,27 +185,30 @@ BUILD_PREPARATION_TIME = ("const", 0, "h")          # 배치당 [권장안: 로�
 #              공개 600 mm급 SLA 75~180 g/h 보다 8~20배 빨랐음 — 2026-12-16 확인)
 #   "fixed"  = VPP_BUILD_TIME (로직 테스트용)
 VPP_BUILD_TIME_MODE = "scan"
-VPP_BUILD_TIME = ("const", 3.7, "h")                # fixed 모드일 때만 사용 (참고: 예전 소형 부품 평균 3.70h, 지금 scan 모드 판 평균 약 38h)
-BUILD_SETUP_TIME = ("const", 0.5, "h")              # [4번] 준비·캘리브레이션·드레인
+VPP_BUILD_TIME = ("const", 3.7, "h")                # fixed 모드일 때만 사용 (참고: 예전 소형 부품 평균 3.70h, 지금 scan 모드 판 평균 약 40h)
+BUILD_SETUP_TIME = ("const", 0.5, "h")              # 준비·캘리브레이션·드레인
 LAYER_THICKNESS_MM = 0.1                            # [v0.7.0] 0.05 -> 0.1 (대형 부품 일반값, 600 mm급 SLA 0.05~0.25) ⚠
-TIME_PER_LAYER = ("const", 8, "s")                  # height 모드에서만 사용 [4번] (경화 3초 + 리코팅 5초)
+TIME_PER_LAYER = ("const", 8, "s")                  # height 모드에서만 사용 (경화 3초 + 리코팅 5초)
 # scan 모드 [v0.7.0]  ⚠ 모두 가정 — 판 1장 출력 속도가 약 130 g/h 가 되도록 맞춤 (공개 600 mm급 SLA 75~180 g/h)
-RECOAT_TIME_PER_LAYER = ("const", 10, "s")          # 층마다 플랫폼 하강 + 레진 고르기 ⚠
-SCAN_SPEED_MM_S = 3000                              # 실제 채움 스캔 속도 (LINK SL-600 최대 12 m/s 의 1/4) ⚠
+RECOAT_TIME_PER_LAYER = ("const", 10, "s")          # 층마다 플랫폼 하강 + 레진 고르기 ⚠ (링크솔루션 공개: 커튼 코터 1.5 s + 대기 15 s ≈ 16.5 s/층 -> 민감도에서 확인)
+SCAN_SPEED_MM_S = 3000                              # 유효 스캔 속도 ⚠ = g/h 에 맞춘 값 (가속 · 점프 · 윤곽선 포함). 카탈로그는 최대 12 m/s, 실사용 8 m/s
 HATCH_SPACING_MM = 0.1                              # 레이저 선 간격 (빔 지름 0.1 mm 급) ⚠
 SCAN_FILL_RATIO = None                              # 바닥 면적 중 층마다 실제로 굳히는 비율. None = RESIN_FILL_RATIO 평균 (0.32)
 
-PART_REMOVAL_TIME = ("tri", 1, 2, 4, "min")         # [5번] 배치당 (플레이트 탈착) ⚠️
-PART_REMOVAL_TIME_PER_PART = ("tri", 10, 20, 40, "s")   # [5번] 부품당 ⚠️
-WASHING_TIME = ("tri", 5, 10, 15, "min")            # [6번] 로드당 ⚠️
+PART_REMOVAL_TIME = ("tri", 1, 2, 4, "min")         # 배치당 (플레이트 탈착) ⚠️
+PART_REMOVAL_TIME_PER_PART = ("tri", 10, 20, 40, "s")   # 부품당 ⚠️
+WASHING_TIME = ("tri", 5, 10, 15, "min")            # 로드당 ⚠️
+# [v0.7.4] 세척 뒤 UV 전 건조 (사람 · 설비 없이 선반에서 기다림). None = 바로 UV.
+#   Formlabs 후처리 안내: IPA 세척 뒤 "최소 30분" 건조 (formlabs.com/support/SLA-basic-finishing) -> 공개 최소값 사용
+DRYING_TIME = ("const", 30, "min")                  # 공개 자료. 실제 건조 방식(바람 · 시간) ⚠️ 인터뷰 Q12
 # [v0.7.0] 10~25분 -> 15~120분: 산업용 SLA 후경화는 재료에 따라 15~120분 (3D Systems PostCure 1050 브로슈어).
 #   레진별 값은 근거가 없어 범위 하나로 둠 ⚠️
-UV_CURING_TIME = ("tri", 15, 45, 120, "min")        # [7번] 로드당 ⚠️
-LOAD_HANDLING_TIME = ("tri", 1, 2, 3, "min")        # [7번] 로드당 적재+인출 (반씩), 설비 점유에 포함
-SUPPORT_REMOVAL_TIME = ("tri", 30, 60, 150, "s")    # [8번] 부품당 ⚠️
-SURFACE_TREATMENT_TIME = ("tri", 60, 120, 300, "s") # [9번] 부품당, 모든 부품에 적용 ⚠️
-INSPECTION_TIME = ("tri", 20, 40, 90, "s")          # [10번] 부품당 전수검사 ⚠️
-PACKAGING_TIME = ("tri", 30, 60, 120, "s")          # [11번] 부품당 (합격품만) ⚠️
+UV_CURING_TIME = ("tri", 15, 45, 120, "min")        # 로드당 ⚠️
+LOAD_HANDLING_TIME = ("tri", 1, 2, 3, "min")        # 로드당 적재+인출 (반씩), 설비 점유에 포함
+SUPPORT_REMOVAL_TIME = ("tri", 30, 60, 150, "s")    # 부품당 ⚠️
+SURFACE_TREATMENT_TIME = ("tri", 60, 120, 300, "s") # 부품당, 모든 부품에 적용 ⚠️
+INSPECTION_TIME = ("tri", 20, 40, 90, "s")          # 부품당 전수검사 ⚠️
+PACKAGING_TIME = ("tri", 30, 60, 120, "s")          # 부품당 (합격품만) ⚠️
 
 # 부품당 작업시간의 크기 배율 [2026-12-14 추가]  ⚠️ 지수는 가정
 #   실제 시간 = 위 분포에서 뽑은 값 × (부품 바닥 면적 / ref_area_mm2) ^ 지수
@@ -216,17 +227,26 @@ PART_TIME_SIZE_SCALING = {
 #   JOB_ASSIGNMENT_WORKER : Job Assignment (주문·재출력 주문), Build Preparation
 #   POST_PROCESS_WORKER   : Part Removal, 세척·UV 적재/인출, Support Removal, Surface Treatment, 이동 ①~④
 #   QUALITY_INSPECTOR     : Inspection + Packaging 겸직 (PACKER_COUNT = 0), 이동 ⑤
-#   PRINTER_OPERATOR      : 로그에 작업 정의 없음 -> 0 (모델에서 사용 안 함) [권장안] ⚠️ 인터뷰 확인
+#   PRINTER_OPERATOR      : 작업 정의 없음 -> 0 (모델에서 사용 안 함) ⚠️ 인터뷰 확인
 # =========================================================
 JOB_ASSIGNMENT_WORKER_COUNT = 3
 POST_PROCESS_WORKER_COUNT = 3
 QUALITY_INSPECTOR_COUNT = 1
 PACKER_COUNT = 0
 PRINTER_OPERATOR_COUNT = 0
+# [v0.7.4] 정비 인력(Maintenance Personnel, 명세서 8절): 설비 고장 수리 · PM 을 이 사람이 와서 함 (ID MT1 …)
+#   설비는 사람을 기다리는 동안에도 Down / Maintenance. 수리 · PM 은 근무시간에만 (사람이 하므로)
+#   0 = 사람 없이 시간만 흐름 (v0.7.3 까지). 1명 = 소규모 공장에 전담 정비 인력 1명 가정 ⚠️ 인터뷰 확인
+#   안전관리자(Safety Manager)는 공정 작업이 없어 모델에 넣지 않음
+MAINTENANCE_WORKER_COUNT = 1
 # [v0.7.0] 출력 셋업(레진 확인·판 장착·캘리브레이션, BUILD_SETUP_TIME + 레진 통 교체)을 맡는 역할 [명세서 8절 작업자 필요 여부]
 #   프린터는 이 사람이 와서 셋업을 시작해야 출력 시작. None = 사람 없이 셋업 (v0.6.0 까지)
 #   작업배정(JA) 담당: 역할 정의(Job Assignment, Build Preparation)와 같고 가동률이 낮음(약 2%) ⚠️
 BUILD_SETUP_WORKER = "job_assignment_workers"
+# [v0.7.4] 셋업은 지금 근무 구간(점심 전 · 퇴근 전) 안에 끝날 때만 시작하고, 아니면 다음 구간 시작에 함.
+#   False = 퇴근 직전에 시작한 셋업도 사람 없이 끝나고 밤새 출력 (v0.7.3 까지, 판의 약 14%)
+#   ⚠️ 인터뷰: 퇴근 직전에 판이 오면 잔업으로 셋업을 마치고 밤새 돌리나, 다음 날 아침에 하나?
+SETUP_WITHIN_SHIFT = True
 
 # 작업자 유연화
 #   인원수 = 위 *_COUNT, 걷기·운반 기본 속도 = 아래 WALK_SPEED_M_S · CARRY_SPEED_M_S
@@ -244,6 +264,7 @@ WORKER_HOME = {
     "quality_inspectors": "Inspection Room",
     "packers": "Packing Room",
     "printer_operators": "Print Room",
+    "maintenance_workers": "Print Room",
 }
 WORKER_OVERRIDES = {}
 # 작업자 배치 방식
@@ -254,19 +275,19 @@ WORKER_OVERRIDES = {}
 WORKFORCE_MODE = "dedicated"
 
 # =========================================================
-# Working calendar  [공통1]
+# Working calendar
 # =========================================================
 USE_WORK_CALENDAR = True
-# [v0.7.2] 프린터 1대가 밤·주말에 '판은 있는데 올릴 사람이 없어' 노는 시간 주 약 23h (대부분 주말, v0.7.3 재측정).
-#   토요일도 근무하면 14h 로 줄고 납기 Normal 75% -> 87%, Stress 30% -> 56% (python -m src.experiments.night)
-#   셋업을 퇴근 직전에 시작하면 사람 없이 셋업이 끝남 (판의 약 14%) — 모델 한계
+# [v0.7.2] 프린터 1대가 밤·주말에 '판은 있는데 올릴 사람이 없어' 노는 시간 주 약 28h (대부분 주말, v0.7.4 재측정).
+#   토요일도 근무하면 20h 로 줄고 납기 Normal 67% -> 82%, Stress 16% -> 40% (python -m src.experiments.night)
+#   셋업은 근무 구간 안에 끝날 때만 시작 (SETUP_WITHIN_SHIFT)
 #   ⚠️ 인터뷰: 주말 근무·주말 판 교체 여부
 WORK_DAYS = 5                        # 월~금
 WORK_WINDOWS = [(9.0, 12.0), (13.0, 18.0)]   # 점심 12~13 제외, 하루 8h
 PRINTER_UNATTENDED = True            # 투입은 근무시간에만, 출력은 밤·주말에도 계속 ⚠️ 인터뷰 최우선
 
 # =========================================================
-# Transportation  [공통4]  받는 쪽 작업자가 소모, 설비는 점유하지 않음
+# Transportation   받는 쪽 작업자가 소모, 설비는 점유하지 않음
 #   ① 출력→탈거(배치) ② 탈거→세척(세척 로드) ③ 세척→UV(UV 로드) ④ UV→서포트(UV 로드) ⑤ 표면처리→검사(배치)
 #   ⑥ 검사→포장(배치의 합격품, 포장 담당 / 없으면 검사원) — 검사실·포장실이 다른 방이라 이동 추가
 #   AMR 모드에서 문 앞 선반까지 들고 나오는 사람(보내는 쪽): ①~⑤ 후공정 작업자, ⑥ 검사원
@@ -326,7 +347,7 @@ LOCATIONS = {
 DEFAULT_SCHEDULING_RULE = "FCFS"
 
 # =========================================================
-# Failure / rework  [10번]
+# Failure / rework
 # =========================================================
 # [v0.7.0] 0 -> 3% ⚠️ 인터뷰: 제조사 의뢰 시험(225회)에서 Form 4 1.3%, 비교 프린터 13.8%·25.3% (Formlabs 백서).
 #   대형 산업용 SLA 실제 값은 링크솔루션 확인 필요 -> 민감도 분석 대상
@@ -336,10 +357,10 @@ PRINT_FAILURE_RATE = 0.03
 VAT_CHANGE_TIME = ("const", 1, "h")
 INSPECTION_FAILURE_RATE = 0.04       # ⚠️ 인터뷰 최우선
 REWORK_ENABLED = True                # 불량 -> 폐기 후 재출력 (Job Assignment 부터)
-REWORK_SAME_GEOMETRY = True          # True = 같은 부품(면적·높이) 재출력 [권장안] / False = 분포에서 새로 추출(기존 검증 방식)
+REWORK_SAME_GEOMETRY = True          # True = 같은 부품(면적·높이) 재출력 / False = 분포에서 새로 추출(기존 검증 방식)
 
 # =========================================================
-# Breakdown / PM  [공통6]   비선점: 진행 중 작업은 끝까지, 다음 투입 직전에 점검
+# Breakdown / PM    비선점: 진행 중 작업은 끝까지, 다음 투입 직전에 점검
 #   mtbf     : 고장 간 '가동시간' Exp 평균 [h]
 #   repair   : 수리시간 분포
 #   pm_every : PM 주기 [달력 h]
@@ -347,7 +368,7 @@ REWORK_SAME_GEOMETRY = True          # True = 같은 부품(면적·높이) 재�
 #   pm_offsets: 대별 첫 PM 기준점 어긋남 [h] (프린터 2대 PM 동시 방지)
 # =========================================================
 BREAKDOWN_ENABLED = True
-MAINTENANCE_IN_WORK_HOURS_ONLY = True     # 수리·PM 은 근무시간에만 진행 ⚠️ 인터뷰 확인
+MAINTENANCE_IN_WORK_HOURS_ONLY = True     # 수리·PM 은 근무시간에만 진행 ⚠️ 인터뷰 확인 (정비 인력이 있으면 항상 근무시간)
 EQUIPMENT_FAILURE = {
     "printer": {"mtbf": 250.0, "repair": ("tri", 2, 4, 8, "h"),
                 "pm_every": 4 * WEEK_H, "pm": ("tri", 1, 2, 3, "h"), "pm_offsets": [0.0, 2 * WEEK_H]},
@@ -363,13 +384,21 @@ EQUIPMENT_FAILURE = {
 #   [v0.7.0 재측정] 128.6 -> 271.1 (전체 공정·작업자 20배로 측정, 시드 42/7/123 = 269.4/267.8/276.0).
 #   출력 1회가 수십 시간이라 밤·주말 무인운전을 거의 다 씀. 통 교체·예비 판 부족으로 막히는 시간 포함
 #   [v0.7.3 재측정] T 8h -> 0h: 271.1 -> 271.8 (시드 42/7/123 = 270.0/272.0/273.5)
-PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK = 271.8
+#   [v0.7.4 재측정] 셋업 근무 구간 안에서만 + 건조 30분: 271.8 -> 274.7 (시드 42/7/123 = 276.0/272.0/276.2).
+#   정비 인력 1명을 넣고 다시 재도 274.7 (용량 측정은 작업자 · 정비 인력 20배라 사람 대기가 없음)
+PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK = 274.7
+# [v0.7.4] 위 용량을 잰 프린터 대수. VPP_PRINTER_COUNT 를 바꾸면 ρ 분모를 대수에 비례해 맞춤 (SimConfig.printer_capacity_h_per_week).
+#   근무 달력을 바꾸면(토요일 근무 등) 맞추지 않으므로 ρ 는 평일 기준 — 비교 실험의 ρ 가 100% 를 넘을 수 있음
+PRINTER_CAPACITY_MEASURED_PRINTERS = 2
 
 # =========================================================
-# Consumables  [공통3]   재고 제약 없음 (소모량 추적만)
+# Consumables    재고 제약 없음 (소모량 추적만)
 # =========================================================
 RESIN_TRACKING = True
 RESIN_FILL_RATIO = ("tri", 0.20, 0.30, 0.45)         # 부품 부피 = 면적 x 높이 x 충전률 ⚠️
 RESIN_SUPPORT_RATIO = 0.15                           # 서포트 추가 소모 ⚠️
 CLEANING_LIQUID_CHANGE_EVERY_LOADS = 50              # 세척 로드 N회마다 교체 (None = 교체 없음) ⚠️
 CLEANING_LIQUID_CHANGE_TIME = ("tri", 10, 15, 25, "min")   # 교체 동안 세척기 사용 불가 ⚠️
+# [v0.7.4] 세척액(IPA) 1회 교체량 [L] -> KPI washing_liquid_L_per_week = 교체 횟수/주 x 이 값
+#   Formlabs Form Wash L 탱크 42 L (Form Wash V2 15 L · V1 8.6 L, Formlabs 'Replacing IPA' 지원 문서) ⚠️ 실제 세척기 확인
+CLEANING_LIQUID_VOLUME_L = 42

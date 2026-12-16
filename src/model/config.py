@@ -34,12 +34,16 @@ DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "
             "WASH_BUFFER_PARTS": None, "UV_BUFFER_PARTS": None,
             "WORKER_HOME": {"job_assignment_workers": "Print Room", "post_process_workers": "Post-processing Room",
                             "quality_inspectors": "Inspection Room", "packers": "Packing Room",
-                            "printer_operators": "Print Room"},
+                            "printer_operators": "Print Room", "maintenance_workers": "Print Room"},
             "WORKER_OVERRIDES": {}, "WORKFORCE_MODE": "dedicated",
             "PART_CATALOG": None, "PART_TIME_SIZE_SCALING": None, "PLATE_PART_GAP_MM": None,
             # [v0.7.0] 없으면 예전 동작: 레진은 ORDER_MATERIALS, 셋업에 사람 없음, 통 교체 시간 없음
-            "MATERIAL_FROM_CATALOG": False, "BUILD_SETUP_WORKER": None, "VAT_CHANGE_TIME": None,
-            "BATCH_CLOSE_WHEN_PRINTER_FREE": False, "DUE_DATE_CALENDAR": None}
+            "MATERIAL_FROM_CATALOG": False, "BUILD_SETUP_WORKER": None, "SETUP_WITHIN_SHIFT": False, "VAT_CHANGE_TIME": None,
+            "BATCH_CLOSE_WHEN_PRINTER_FREE": False, "DUE_DATE_CALENDAR": None,
+            "DRYING_TIME": None,                                   # [v0.7.4] None = 세척 뒤 바로 UV
+            "PRINTER_CAPACITY_MEASURED_PRINTERS": None,            # [v0.7.4] None = 유효용량을 대수와 상관없이 그대로 씀
+            "MAINTENANCE_WORKER_COUNT": 0,                         # [v0.7.4] 0 = 수리 · PM 에 사람 없음 (예전)
+            "CLEANING_LIQUID_VOLUME_L": None}                      # [v0.7.4] None = 세척액 사용량(L) 계산 안 함
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
 _STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
 _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
@@ -95,6 +99,18 @@ class SimConfig:
             return float(self.ORDER_ARRIVAL_RATE_PER_WEEK)
         return float(self.SCENARIO_ARRIVAL_RATES[self.SCENARIO])
 
+    @property
+    def printer_capacity_h_per_week(self):
+        """
+        [v0.7.4] 부하율 ρ 의 분모 [h/주]. 유효용량(PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK)을 잰 대수
+        (PRINTER_CAPACITY_MEASURED_PRINTERS)와 지금 대수가 다르면 대수에 비례해 맞춤 (2대 274.7 -> 3대 412.1).
+        근무 달력(토요일 근무 등)을 바꾼 경우는 맞추지 않음 -> 그때 ρ 는 평일 달력 기준 (python -m src.analysis.capacity 로 다시 잼).
+        """
+        cap, n0 = self.PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK, self.PRINTER_CAPACITY_MEASURED_PRINTERS
+        if cap is None or not n0:
+            return cap
+        return cap * int(self.VPP_PRINTER_COUNT) / n0
+
     # ------------------------------------------------------------ 검증
     def validate(self):
         """실행 전 설정 일관성 검사 (잘못된 조합은 조용히 넘어가지 않고 바로 알림)."""
@@ -110,7 +126,7 @@ class SimConfig:
             low = 0 if pooled and k in _STAFF_KEYS else 1
             if int(v[k]) < low:
                 raise ValueError(f"{k} 는 {low} 이상이어야 함 (현재 {v[k]})")
-        for k in ("PACKER_COUNT", "PRINTER_OPERATOR_COUNT"):
+        for k in ("PACKER_COUNT", "PRINTER_OPERATOR_COUNT", "MAINTENANCE_WORKER_COUNT"):
             if int(v[k]) < 0:
                 raise ValueError(f"{k} 는 0 이상")
         # 큐·버퍼 상한: None = 제한 없음. 예비 플랫폼은 0 허용, 나머지는 1 이상 (0 이면 아무것도 못 지나감)

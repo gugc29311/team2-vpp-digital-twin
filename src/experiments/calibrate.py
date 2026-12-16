@@ -98,7 +98,7 @@ def main():
     for n in a.printers or [base.VPP_PRINTER_COUNT]:
         cfg = base.replace(VPP_PRINTER_COUNT=n)
         cap, vals = capacity(cfg)
-        cfg = cfg.replace(PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK=round(cap, 1))
+        cfg = cfg.replace(PRINTER_EFFECTIVE_CAPACITY_H_PER_WEEK=round(cap, 1), PRINTER_CAPACITY_MEASURED_PRINTERS=n)
         print(f"\n=== printers {n}: effective capacity (full flow) {cap:.1f} h/week "
               f"(seed 42/7/123 = {', '.join(f'{v:.1f}' for v in vals)}) ===", flush=True)
         lam = 1.0    # 일부러 낮게 시작: 과부하에서는 가동률이 100% 에 붙어 비례 보정이 느림

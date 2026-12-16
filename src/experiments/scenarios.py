@@ -14,8 +14,8 @@
                지금 물량에서 선반 8부품(판 약 4장)은 거의 차지 않고, WIP 20 은 Stress 에서만 걸림 (queue_limits.py, 10회 x 40주).
                기본값(parameters.py)은 예비 판 1개 외에 '제한 없음' -> 검증된 기준 결과는 바뀌지 않음.
   Recommended: Normal 그대로 + 운영 추천안 = 프린터 순서 규칙 긴급 우선(URGENT_FIRST)만.
-               판을 바로 확정(T=0)하는 지금 기본에서 일반 납기 손해 없이 긴급 납기만 오름 (src/experiments/recommended.py).
-               긴급끼리 판(URGENT_BATCH_MAX_WAIT_TIME)은 넣지 않음: 긴급 납기는 더 오르지만 일반 주문 납기가 약 6%p 떨어짐 -> 비교용.
+               판을 바로 확정(T=0)하는 지금 기본에서 전체 납기는 평균적으로 그대로(기본 +0.2%p, 추정값에 따라 −4%p–+5%p)이고 긴급 납기만 오름 (src/experiments/recommended.py).
+               긴급끼리 판(URGENT_BATCH_MAX_WAIT_TIME)은 넣지 않음: 긴급 납기는 더 오르지만 일반 주문 납기가 약 5%p 떨어짐 -> 비교용.
                With Limits 상한도 넣지 않음: WIP 상한의 접수 대기 줄이 도착 순서(FIFO)라 Stress 에서 긴급 주문이
                일반 주문 뒤에 묶이고 전체 납기도 떨어짐.
                토요일 근무 · 근무시간 변경은 공장 운영 결정이라 넣지 않고 비교용으로만 봄 (src/experiments/night.py).

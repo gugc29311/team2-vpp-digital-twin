@@ -60,8 +60,7 @@ RUN_SECTIONS = (
     )),
     ("03 Printing", "VPP printers and build time = setup + layers × recoat + laser scan of the parts", (
         dict(key="VPP_PRINTER_COUNT", label="VPP printers", kind="int", min=1, max=20,
-             help="Printer load ρ uses the measured capacity for the default printer count; with a different count "
-                  "look at utilization instead (re-measure with python -m src.analysis.capacity)"),
+             help="Printer load ρ = busy hours ÷ measured capacity, scaled to the printer count"),
         dict(key="BUILD_SETUP_TIME", label="Build setup time", kind="const", min=0.0),
         dict(key="LAYER_THICKNESS_MM", label="Layer thickness (mm)", kind="float", min=0.01, max=1.0, step=0.01),
         dict(key="RECOAT_TIME_PER_LAYER", label="Recoat time per layer", kind="const", min=0.0),
@@ -101,6 +100,8 @@ RUN_SECTIONS = (
     )),
     ("C Failures", "Breakdowns and preventive maintenance", (
         dict(key="BREAKDOWN_ENABLED", label="Breakdowns and PM on", kind="bool"),
+        dict(key="MAINTENANCE_WORKER_COUNT", label="Maintenance technicians (0 = repairs need no person)", kind="int",
+             min=0, max=10),
     )),
 )
 RUN_KEYS = tuple(p["key"] for _, _, items in RUN_SECTIONS for p in items)

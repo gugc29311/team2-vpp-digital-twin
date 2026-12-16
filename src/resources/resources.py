@@ -27,7 +27,7 @@ from src.utils.random_utils import sample
 
 class EquipmentUnit:
     """
-    설비 1대의 고장·PM 상태 [공통6].
+    설비 1대의 고장·PM 상태.
       cum_op    : 누적 가동시간 [h]  (고장은 가동시간 기준)
       next_fail : 다음 고장이 나는 누적 가동시간
       last_pm   : 마지막 PM 완료 시각 (PM 은 달력 주기)
@@ -49,32 +49,38 @@ class EquipmentUnit:
             return False
         return self.cum_op >= self.next_fail or now - self.last_pm >= self.p["pm_every"]
 
-    def service(self, env, cal, work_hours_only, on_event=None):
+    def service(self, env, cal, work_hours_only, on_event=None, do=None):
         """
         도래한 정비 수행: 고장 수리 -> PM. 비선점(다음 투입 직전 호출). 근무시간에만 진행 옵션.
         on_event(kind, edge): 기록용 콜백 ('fail'/'pm', 'start'/'end') — 동작·난수에 영향 없음.
+        do(kind, hours): 정비를 사람이 하는 경우의 작업 generator (정비 인력, MAINTENANCE_WORKER_COUNT).
+                         None 이면 사람 없이 시간만 흐름 (예전). 수리·PM 시간 표본은 어느 쪽이든 같은 순서로 뽑음
         """
         wait = (lambda h: cal.delay(env, h)) if work_hours_only else (lambda h: _timeout(env, h))
+        if do is not None:
+            wait_fail, wait_pm = (lambda h: do("fail", h)), (lambda h: do("pm", h))
+        else:
+            wait_fail = wait_pm = wait
         note = on_event or (lambda kind, edge: None)
         if not self.p:
             return
         if self.cum_op >= self.next_fail:
             s = env.now
             note("fail", "start")
-            yield from wait(sample(self.p["repair"], self.rng))
+            yield from wait_fail(sample(self.p["repair"], self.rng))
             self.log.append(("fail", s, env.now))
             note("fail", "end")
             self.next_fail = self.cum_op + self.rng.exponential(self.p["mtbf"])
         if env.now - self.last_pm >= self.p["pm_every"]:
             s = env.now
             note("pm", "start")
-            yield from wait(sample(self.p["pm"], self.rng))
+            yield from wait_pm(sample(self.p["pm"], self.rng))
             self.log.append(("pm", s, env.now))
             note("pm", "end")
             self.last_pm = env.now
 
     def clean(self, env, cal, hours):
-        """세척액 교체 [공통3]: 근무시간 hours 동안 설비 사용 불가."""
+        """세척액 교체: 근무시간 hours 동안 설비 사용 불가."""
         s = env.now
         yield from cal.delay(env, hours)
         self.log.append(("clean", s, env.now))
@@ -86,7 +92,7 @@ def _timeout(env, h):
 
 
 WORKER_PREFIX = {"job_assignment_workers": "JA", "post_process_workers": "PP", "quality_inspectors": "QI",
-                 "packers": "PK", "printer_operators": "PO"}
+                 "packers": "PK", "printer_operators": "PO", "maintenance_workers": "MT"}
 _PREFIX_ROLE = {v: k for k, v in WORKER_PREFIX.items()}
 
 
@@ -104,7 +110,8 @@ def worker_ids(role, n):
 ROLE_COUNT_KEY = {"job_assignment_workers": "JOB_ASSIGNMENT_WORKER_COUNT",
                   "post_process_workers": "POST_PROCESS_WORKER_COUNT",
                   "quality_inspectors": "QUALITY_INSPECTOR_COUNT", "packers": "PACKER_COUNT",
-                  "printer_operators": "PRINTER_OPERATOR_COUNT"}
+                  "printer_operators": "PRINTER_OPERATOR_COUNT",
+                  "maintenance_workers": "MAINTENANCE_WORKER_COUNT"}
 
 
 def worker_home(cfg, worker_id):
@@ -163,6 +170,8 @@ class FactoryResources:
         self.packers = staff(cfg.PACKER_COUNT)
         self.printer_operators = (simpy.Resource(env, capacity=cfg.PRINTER_OPERATOR_COUNT)
                                   if cfg.PRINTER_OPERATOR_COUNT else None)
+        # [v0.7.4] 정비 인력: 고장 수리 · PM 을 사람이 함 (0 = 사람 없이 시간만, 예전) [명세서 8절 Maintenance Personnel]
+        self.maintenance_workers = staff(int(cfg.MAINTENANCE_WORKER_COUNT or 0))
         # AMR (운반 로봇): 대기열 + 개별 ID (AMR1, AMR2 …)
         use_amr = cfg.TRANSPORT_ENABLED and cfg.TRANSPORT_MODE == "amr"
         self.amrs = simpy.Resource(env, capacity=cfg.AMR_COUNT) if use_amr else None
@@ -243,4 +252,5 @@ class FactoryResources:
     TRACKED = (("vpp_printers", False), ("washing_machines", False), ("uv_curing_machines", False),
                ("job_assignment_workers", True), ("post_process_workers", True),
                ("quality_inspectors", True), ("packers", True), ("printer_operators", True),
+               ("maintenance_workers", True),
                ("amrs", False))

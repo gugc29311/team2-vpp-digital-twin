@@ -162,7 +162,7 @@ def print_trace(rows):
 
 QUEUE_LABELS = {"printer": "프린터", "washing": "세척", "uv": "UV", "job_assignment_workers": "JA",
                 "post_process_workers": "후공정", "quality_inspectors": "검사", "packers": "포장",
-                "printer_operators": "오퍼레이터"}
+                "printer_operators": "오퍼레이터", "maintenance_workers": "정비"}
 
 
 def print_state(st):

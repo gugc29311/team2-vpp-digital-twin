@@ -36,7 +36,7 @@ def test_recommended_experiment_runs():
             assert m in r
         assert 0 <= r["on_time_all"] <= 1
     assert set(recommended.CONFIGS) == {"base", "+limits", "Recommended", "Rec+urgent_plates_4h",
-                                        "Rec+urgent_plates_0h", "Rec+saturday"}
+                                        "Rec+urgent_plates_0h", "Rec+saturday", "Rec+overtime_setup"}
     for name, over in recommended.CONFIGS.items():                 # 비교용 조합은 모두 Recommended 위에서
         if name.startswith("Rec"):
             assert over["DEFAULT_SCHEDULING_RULE"] == "URGENT_FIRST"

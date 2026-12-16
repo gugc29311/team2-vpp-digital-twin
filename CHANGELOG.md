@@ -1,5 +1,28 @@
 # Changelog
 
+## v0.8.5 - 2026.12.17
+
+결과 내보내기. 모델 · 설정 · 결과 숫자는 그대로.
+
+### Added
+- KPIs 화면 아래 **Export results**: 지금 실행의 결과를 Excel 통합 문서(.xlsx) 또는 CSV 묶음(.zip, UTF-8 BOM)으로 내려받기.
+  파일 이름 = 시나리오 · 기간 · 시드 · 규칙 (`vpp_normal_2wk_seed42_fcfs.xlsx`, 설정을 바꿨으면 `_custom`). 시트:
+  - Run: 맨 위 실행 조건, 워밍업 · 종료 시각 · 버전, Run 화면의 모든 설정이 이 실행에서 실제로 쓴 값 (바꾼 값은 '(changed)')
+  - KPIs: `kpi.py` 의 모든 KPI / Report figures: 이 실행과 보고서 숫자(30회 평균 · 95% CI) 숫자 그대로
+  - Orders(KPI 에 들어간 주문 표시) · Plates · Resources · Order stages · Daily · Machine states(설비 상태 구간) ·
+    Events(이벤트 로그 전체, 워밍업 뒤 여부) · Run log
+  - 첫 줄에 '모든 공정 값은 가정값' 안내
+- Compare 화면 아래 **Export this comparison**: 설정 차이 · 두 실행 비교 · 반복 실행(돌린 경우) · 보고서 숫자 비교 표를 Excel · CSV 로
+- `mes_data`: `export_tables` · `kpi_frame` · `events_frame` · `phases_frame` · `to_excel` · `to_csv_zip`
+- `requirements.txt` 에 `openpyxl>=3.1` (Excel 쓰기). 없으면 Excel 버튼만 꺼지고 CSV 는 그대로
+
+### Docs
+- README: 버전 v0.8.5, 'MES 콘솔' 절에 내보내기. `mes_app.py` · `mes_data.py` 맨 위 설명
+
+### Tests
+- `tests/test_v085_export.py` (3개): 시트 묶음 = 실행 (주문 · 판 · 이벤트 · 설비 상태 수, KPI 값, KPI 에 든 주문 수, 화면 내부 열 없음),
+  Excel · CSV 묶음을 다시 읽어 같은지 (BOM 포함), 화면 연결
+
 ## v0.8.4 - 2026.12.17
 
 시나리오 비교 화면. 모델 · 설정 · 결과 숫자는 그대로.

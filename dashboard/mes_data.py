@@ -7,6 +7,7 @@ MES 콘솔 화면(dashboard/mes_app.py)용 데이터 가공 (UI 없음). 기존 
   orders_frame / batches_frame / plate_layout / plate_capacity   주문 · 일정 · 플레이트 배치 화면 표
   views_payload(res)                          현황 화면 창(주문 장부 · 일정 · 장비 월, v0.8.0)과 판 · 부품(plates_payload, v0.8.1) 데이터
   compare_table · paired_compare · replicate · report_compare   Compare 화면 (v0.8.4): 두 실행 비교 · 같은 시드 반복 실행 · 보고서 숫자
+  export_tables · to_excel · to_csv_zip       결과 내보내기 (v0.8.5): 한 실행의 표 묶음 -> .xlsx · CSV .zip
 
 화면 글자는 모두 영어 (기존 대시보드와 통일).
 """
@@ -1070,3 +1071,93 @@ def report_compare(figs, a, b):
                      "B − A": fmt_delta(kind, d), "CIs": "apart" if apart else "overlap",
                      "Verdict": verdict(kind, better, d) if apart else ("same" if abs(d) < _SAME[kind] else "–")})
     return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ [v0.8.5] 결과 내보내기 (Excel · CSV)
+EXPORT_NOTE = "VPP digital twin (Team 2). All process values are assumptions, not yet confirmed by the company interview."
+
+
+def _public(df):
+    """화면 내부 열(_ 로 시작)을 뺀 표."""
+    return df[[c for c in df.columns if not str(c).startswith("_")]].copy() if df is not None else pd.DataFrame()
+
+
+def kpi_frame(k):
+    """kpis() 딕셔너리 -> (KPI, 값) 표. 비교 화면 지표는 화면 이름, 나머지는 키 그대로."""
+    names = {key: label for key, label, *_ in COMPARE_KPIS}
+    rows = [{"KPI": names.get(key, key), "Key": key, "Value": v} for key, v in k.items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return pd.DataFrame(rows)
+
+
+def events_frame(res):
+    """이벤트 로그 -> 표 (시각은 시뮬레이션 시간 h 와 화면 시각 둘 다)."""
+    ev = res.log.events
+    df = pd.DataFrame(ev, columns=list(res.log.COLUMNS))
+    if not df.empty:
+        t0 = measure_start(res)
+        df.insert(1, "time", [fmt_time(t) for t in df["sim_time"]])
+        df.insert(2, "after_warmup", df["sim_time"] >= t0 - 1e-9)
+    return df
+
+
+def phases_frame(res):
+    """설비 상태 구간 (machine_phases) -> 표."""
+    return pd.DataFrame([{"Machine": u, "State": s, "Start": fmt_time(a), "End": fmt_time(b), "Hours": round(b - a, 3),
+                          "start_h": round(a, 4), "end_h": round(b, 4)} for u, s, a, b in res.machine_phases])
+
+
+def export_tables(res, summary, settings, run_log=None, report=None):
+    """한 실행의 결과를 내보낼 표 묶음 {시트 이름: DataFrame}. settings = [(이름, 값)] (실행 조건 · 바꾼 설정)."""
+    t = {"Run": pd.DataFrame([{"Item": "Note", "Value": EXPORT_NOTE}] +
+                             [{"Item": str(n), "Value": str(v)} for n, v in settings])}
+    t["KPIs"] = kpi_frame(summary["kpis"])
+    if report is not None and len(report):
+        t["Report figures"] = report
+    od = orders_frame(res)
+    t["Orders"] = _public(od).assign(**{"Counted in KPIs": od["_measured"].values}) if len(od) else _public(od)
+    t["Plates"] = _public(batches_frame(res))
+    t["Resources"] = _public(summary["resources"])
+    t["Order stages (h)"] = _public(summary["stages"])
+    t["Daily"] = _public(summary["daily"])
+    t["Machine states"] = phases_frame(res)
+    t["Events"] = events_frame(res)
+    if run_log is not None and len(run_log):
+        t["Run log"] = run_log
+    return t
+
+
+def to_excel(tables):
+    """{시트: DataFrame} -> .xlsx 바이트 (openpyxl). 머리줄 굵게 · 고정, 열 너비 맞춤. openpyxl 이 없으면 None."""
+    import io
+    try:
+        import openpyxl  # noqa: F401
+        from openpyxl.styles import Font
+    except ImportError:
+        return None
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        for name, df in tables.items():
+            sheet = str(name)[:31]
+            df.to_excel(xw, sheet_name=sheet, index=False)
+            ws = xw.sheets[sheet]
+            ws.freeze_panes = "A2"
+            for cell in ws[1]:
+                cell.font = Font(bold=True)
+            for i, col in enumerate(df.columns, start=1):
+                width = max([len(str(col))] + [len(str(v)) for v in df[col].head(200).tolist()])
+                ws.column_dimensions[ws.cell(row=1, column=i).column_letter].width = min(60, max(8, width + 2))
+    return buf.getvalue()
+
+
+def to_csv_zip(tables):
+    """{시트: DataFrame} -> CSV 파일 묶음 .zip 바이트 (UTF-8 BOM, 엑셀에서 바로 열림)."""
+    import io
+    import re
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for i, (name, df) in enumerate(tables.items(), start=1):
+            fn = f"{i:02d}_{re.sub(r'[^A-Za-z0-9]+', '_', str(name)).strip('_').lower()}.csv"
+            z.writestr(fn, df.to_csv(index=False).encode("utf-8-sig"))
+    return buf.getvalue()

@@ -11,7 +11,7 @@ VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 �
   Schedule  : 프린터별 플레이트(배치) 간트 + 고장/PM 구간, 플레이트 표
   Equipment : 설비 카드(선택 시각 상태·지금 작업·작업자 필요) · 판 꺼내기 대기 · 상태별 시간 · 작업자 · AMR
   [v0.8.3] 실행 = 워밍업(parameters.py WARMUP_TIME) 뒤 1–4주, 모든 숫자는 kpi.py 정의. KPIs 에 보고서 숫자(30회 평균 ± CI) 비교
-  KPIs      : 핵심 KPI · 단계별 시간 · 일별 추이 · 자원 가동률/병목
+  KPIs      : 핵심 KPI · 단계별 시간 · 일별 추이 · 자원 가동률/병목 · [v0.8.5] 결과 내보내기(Excel · CSV)
   Compare   : [v0.8.4] What-if(시나리오 · 프리셋을 같은 기간 · 시드로 바로 실행) · 실행 기록의 두 실행 나란히(설정 차이 · KPI 차이 ·
               판정 · 단계별 시간 · 자원) · 같은 시드 반복 실행(차이의 95% CI) · 보고서 숫자 두 시나리오 비교
   Run       : 공정 단계(01 주문 ~ 06 포장·출하, 인력·운반, 고장)별 설정을 바꿔 다시 실행 + 실행 기록(이전 실행 대비 변화)
@@ -49,6 +49,7 @@ from src.entities.order import POST_PROCESSES
 from src.model.config import SimConfig
 from src.experiments.scenarios import preset_rule
 from src.scheduler.dispatch import RULES
+from src import __version__
 
 PAGES = ("Status", "Orders", "Schedule", "Equipment", "KPIs", "Compare", "Run", "Plates")
 ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
@@ -329,6 +330,68 @@ def run_log_frame():
             "Printer ρ": r["rho"],
         })
     return pd.DataFrame(rows[::-1])
+
+
+# ------------------------------------------------------------------ 내보내기 [v0.8.5]
+def export_settings(p, r):
+    """내보내기 'Run' 시트: 맨 위 실행 조건 + 이 실행이 실제로 쓴 설정값 (시나리오 · 프리셋 값 + 바꾼 값)."""
+    scenario, weeks, seed, rule, ov = p
+    rows = [(n, v) for n, v in run_text(p, r)]
+    rows += [("Warm-up (weeks)", M.WARMUP_WEEKS), ("Simulation ends", fmt_time(r.end_time)),
+             ("Version", f"v{__version__}")]
+    used, base = {**M.defaults(scenario), **dict(ov)}, M.defaults(scenario)
+    for title, _, items in M.RUN_SECTIONS:
+        for q in items:
+            v = used.get(q["key"])
+            mark = "  (changed)" if v != base.get(q["key"]) else ""
+            if v is None:                                   # 꺼진 선택 항목 = 시나리오 · 모델 기본 동작
+                txt = (f"scenario rate ({r.cfg.arrival_rate_per_week:g}/wk)" if q["key"] == "ORDER_ARRIVAL_RATE_PER_WEEK"
+                       else "off")
+            else:
+                txt = fmt_value(v)
+            rows.append((f"{title} · {q['label']}", txt + mark))
+    return rows
+
+
+def export_report(p, k):
+    """내보내기 'Report figures' 시트: 이 실행과 보고서 숫자(30회 평균 · 95% CI) 숫자 그대로."""
+    sc = ((get_report_figures() or {}).get("scenarios") or {}).get(p[0])
+    if not sc:
+        return None
+    rows = [{"KPI": label, "Key": key, "This run": k.get(key), "Report mean": sc["kpis"][key]["mean"],
+             "CI low": sc["kpis"][key]["ci_lo"], "CI high": sc["kpis"][key]["ci_hi"],
+             "Report runs × weeks": f"{sc['reps']} × {sc['weeks']}"}
+            for key, label, _ in REPORT_ROWS if key in sc["kpis"]]
+    return pd.DataFrame(rows)
+
+
+@st.cache_data(show_spinner="Preparing the export...", max_entries=6)
+def get_export(p, log_df, kind):
+    r = get_res(p)
+    s = get_summary(p)
+    t = M.export_tables(r, s, export_settings(p, r), run_log=log_df, report=export_report(p, s["kpis"]))
+    return M.to_excel(t) if kind == "xlsx" else M.to_csv_zip(t)
+
+
+def export_buttons(p, key):
+    """Excel 통합 문서 · CSV 묶음 다운로드 버튼 (같은 내용)."""
+    scenario, weeks, seed, rule, ov = p
+    stem = f"vpp_{''.join(ch for ch in scenario if ch.isalnum()).lower()}_{weeks}wk_seed{seed}_{rule.lower()}" + ("_custom" if ov else "")
+    log_df = run_log_frame()
+    c = st.columns([1, 1, 3])
+    xl = get_export(p, log_df, "xlsx")
+    if xl is None:
+        c[0].button("Excel (.xlsx)", disabled=True, width="stretch", key=f"{key}_xl_off",
+                    help="Install openpyxl (pip install -r requirements.txt) for Excel export")
+    else:
+        c[0].download_button("⬇ Excel (.xlsx)", xl, file_name=stem + ".xlsx", width="stretch", key=f"{key}_xl",
+                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    c[1].download_button("⬇ CSV (.zip)", get_export(p, log_df, "zip"), file_name=stem + "_csv.zip", width="stretch",
+                         key=f"{key}_zip", mime="application/zip")
+    with c[2]:
+        note("Sheets: Run (conditions and every setting used), KPIs (all), Report figures, Orders, Plates, Resources, "
+             "Order stages, Daily, Machine states, Events (the full event log), Run log. Times are shown as on screen "
+             "and in simulation hours; rows before the warm-up end are marked.")
 
 
 # ------------------------------------------------------------------ Status
@@ -677,6 +740,8 @@ def page_kpis():
          "share of all calendar hours (24/7); <b>Bottleneck metric</b> = load ρ = busy hours / measured effective capacity "
          f"({res.cfg.printer_capacity_h_per_week:.1f} h/week in this run), the value the report uses for the bottleneck. "
          "Full validation tables are in the original dashboard (Developer view).")
+    st.markdown("#### Export results")
+    export_buttons(params, "kpi_export")
 
 
 # ------------------------------------------------------------------ Compare [v0.8.4]
@@ -726,6 +791,7 @@ def _cmp_bars(title, labels, va, vb, fmt, axis, tick=None):
 
 def page_compare():
     log = st.session_state.get("run_log", [])
+    out = {}                                               # [v0.8.5] 내보낼 비교 표
     st.markdown("#### What-if: run a scenario next to the current run")
     sc_opts, rules = list(data.SCENARIO_OPTIONS), list(RULES)
     c = st.columns([2, 2, 1.3])
@@ -768,6 +834,9 @@ def page_compare():
                  "Compare runs with the same seed, or use <b>Replications</b> below.")
         sa, sb = get_summary(pa), get_summary(pb)
         tab = M.compare_table(sa["kpis"], sb["kpis"])
+        out["Settings"] = pd.DataFrame([{"Item": "A", "Value": labels[ia]}, {"Item": "B", "Value": labels[ib]}] +
+                                       [{"Item": "B vs A", "Value": d} for d in diff])
+        out["Two runs"] = tab.drop(columns=["key"]).rename(columns={"a": "A value", "b": "B value", "d": "B − A value"})
         head = {r["key"]: r for _, r in tab.iterrows()}
         tone = lambda r: "bad" if r["Verdict"] == "worse" else ""          # 좋아진 값은 색 없이 (Going Gray)
         st.markdown(kpi_tiles([
@@ -810,6 +879,8 @@ def page_compare():
             runs_a = get_replicates((ja[0], ja[1], seed, ja[3], ja[4]), jn, jw or None)
             runs_b = get_replicates((jb[0], jb[1], seed, jb[3], jb[4]), jn, jw or None)
             pc = M.paired_compare(runs_a, runs_b)
+            out["Replications"] = pc.drop(columns=["key"]).rename(columns={"d": "B − A value", "half": "CI half-width"}) \
+                .assign(Setup=f"{jn} runs per side, seeds {seed}–{seed + jn - 1}, " + (f"{jw} weeks" if jw else "runs' own period"))
             st.dataframe(_styled(pc, ["KPI", "A mean", "B mean", "B − A", "95% CI of B − A", "Difference", "Verdict"]),
                          hide_index=True, width="stretch", height=36 * (len(pc) + 1) + 3)
             note(f"{jn} runs per side, {'the runs’ own period' if not jw else f'{jw} weeks'} after a {M.WARMUP_WEEKS}-week warm-up, "
@@ -824,15 +895,35 @@ def page_compare():
     names = list((figs or {}).get("scenarios", {}))
     if len(names) < 2:
         note("No report figures saved. Make them with <code>python -m src.experiments.report_figures</code> (1–3 min).")
+        _compare_download(out)
         return
     c = st.columns(2)
     fa = c[0].selectbox("A", names, index=0, key="cmp_rep_a")
     fb = c[1].selectbox("B", names, index=names.index("Recommended") if "Recommended" in names else 1, key="cmp_rep_b")
     rc = M.report_compare(figs, fa, fb)
+    out["Report figures"] = rc
     st.dataframe(_styled(rc, list(rc.columns)), hide_index=True, width="stretch", height=36 * (len(rc) + 1) + 3)
     note("Mean of 30 runs with the 95% confidence interval in brackets (Stress: 300 weeks). <b>apart</b> = the two intervals "
          "do not overlap, a clear difference; <b>overlap</b> = no clear difference at this precision. Settings are the plain "
          f"scenario / preset (no Run page changes). Saved {figs.get('generated', '')} ({figs.get('version', '')}).")
+    _compare_download(out)
+
+
+def _compare_download(out):
+    """[v0.8.5] 이 화면의 비교 표(설정 · 두 실행 · 반복 실행 · 보고서 숫자)를 Excel · CSV 로."""
+    if not out:
+        return
+    st.markdown("#### Export this comparison")
+    tables = {"Note": pd.DataFrame([{"Note": M.EXPORT_NOTE}]), **out}
+    c = st.columns([1, 1, 3])
+    xl = M.to_excel(tables)
+    if xl is not None:
+        c[0].download_button("⬇ Excel (.xlsx)", xl, file_name="vpp_compare.xlsx", width="stretch", key="cmp_xl",
+                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    c[1].download_button("⬇ CSV (.zip)", M.to_csv_zip(tables), file_name="vpp_compare_csv.zip", width="stretch",
+                         key="cmp_zip", mime="application/zip")
+    with c[2]:
+        note("Sheets: " + ", ".join(tables) + ". Replications are included after you run them.")
 
 
 # ------------------------------------------------------------------ Run

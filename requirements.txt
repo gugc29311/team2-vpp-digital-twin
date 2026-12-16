@@ -3,6 +3,7 @@ numpy>=1.24
 # dashboard (keep comments ASCII: pip on Korean Windows reads this file as cp949)
 streamlit>=1.50
 plotly>=5.18
+openpyxl>=3.1             # Excel export (MES console, v0.8.5)
 pandas
 pillow
 # dev / test

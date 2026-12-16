@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.8.4** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.8.5** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -39,6 +39,9 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 - **Compare**: 조건을 바꿔 바로 비교. What-if(시나리오 · 프리셋을 지금 실행과 같은 기간 · 시드로 실행), 실행 기록의 두 실행을
   나란히(설정 차이, KPI 차이 B − A 와 좋아짐 / 나빠짐, 단계별 시간 · 자원 그래프), 같은 시드로 5–30회 반복해 차이의 95% 신뢰구간
   (0 을 포함하지 않으면 'clear' = 설정 때문인 차이), 보고서 숫자(30회 × 100주)의 두 시나리오 비교(CI 가 겹치는지).
+- **내보내기**: KPIs 화면 아래 'Export results' 에서 Excel(.xlsx) · CSV(.zip). 시트 = 실행 조건과 쓴 설정값 전부, KPI 전체,
+  보고서 숫자 비교, 주문 · 판 · 자원 · 주문 단계 · 일별 · 설비 상태 구간 · 이벤트 로그 전체 · 실행 기록 (워밍업 전 행은 표시).
+  Compare 화면의 비교 표도 같은 방식으로. Excel 은 `openpyxl` 필요 (`requirements.txt`).
 - **Status**: 가운데 3D 공장(three.js) / 2D 평면도, 왼쪽 성과 · 공정 흐름, 오른쪽 조치 필요 알람 · 납기 임박 · 이벤트,
   아래 설비 상태 줄 · 재생 · 타임라인. 모든 패널이 같은 재생 시각을 따른다.
 - **3D 위 창**: Orders(주문 장부 + 주문별 공정 진행 · 부품 3D), Schedule(설비 · 사람 간트), Equipment(설비 · 작업자 카드),

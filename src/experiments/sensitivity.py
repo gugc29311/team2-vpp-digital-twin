@@ -20,6 +20,10 @@ parameters.py 는 고치지 않음 — 설정 덮어쓰기(replace)만 사용. �
   dry      세척 뒤 건조 없음 · 2시간 (기본 30분 = Formlabs 권장 최소)  DRYING_TIME
   refill   레진 보충 정지를 판마다 셋업에 15분 더한 것 = 셋업 x1.5   BUILD_SETUP_TIME
   orient   부품을 눕혀 출력 = 높이 x0.7 · 바닥 세로 x1.3            PART_CATALOG
+  fill     층마다 레이저로 굳히는 비율 0.05 · 0.1 · 0.2 (기본 0.32)  SCAN_FILL_RATIO
+           [v0.7.5] 대형 부품은 두께 몇 mm 의 껍데기라 실제 비율이 더 낮을 수 있음 (범퍼 사례 역산 약 2%).
+           출력시간에는 '비율 ÷ 스캔 속도'만 쓰이므로 비율을 낮추는 것 = 유효 스캔 속도를 올리는 것과 같음.
+           레진 사용량(RESIN_FILL_RATIO)은 그대로 둠 — 결론 판정에 쓰지 않음
 
 동시 변화 (--combo N): 위 10개 값을 한꺼번에, 각각 ±30% 안에서 무작위 배율(시드 고정)로 바꾼 조합 N개
   -> outputs/sensitivity_combo.csv (배율은 detail 열)
@@ -114,7 +118,8 @@ CHECKS = {"dry": [("none", lambda cfg: {"DRYING_TIME": None}),
           "refill": [("setup x1.5", lambda cfg: FACTORS["setup"](cfg, 1.5))],
           "orient": [("height x0.7 depth x1.3", _orient)],
           "maint": [("none", lambda cfg: {"MAINTENANCE_WORKER_COUNT": 0}),          # [v0.7.4] 수리 · PM 에 사람 없음
-                    ("2", lambda cfg: {"MAINTENANCE_WORKER_COUNT": 2})]}
+                    ("2", lambda cfg: {"MAINTENANCE_WORKER_COUNT": 2})],
+          "fill": [(f"{r:g}", lambda cfg, r=r: {"SCAN_FILL_RATIO": r}) for r in (0.05, 0.1, 0.2)]}   # [v0.7.5]
 
 
 def variants(factors=None):

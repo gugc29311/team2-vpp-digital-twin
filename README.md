@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.7.4** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.7.5** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -25,7 +25,7 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 
 실험은 `python -m src.experiments.<이름>`: `calibrate` (λ · 용량 재보정), `batch_wait` (판 확정 대기), `staffing` (인원),
 `urgent` (긴급 규칙), `night` (밤 · 주말), `queue_limits` (큐 상한), `recommended` (프리셋 비교),
-`sensitivity` (추정값 ±30%), `stability` (워밍업), `validity` (공개 자료 대조).
+`sensitivity` (추정값 ±30% · 충전률), `stability` (워밍업), `validity` (공개 자료 대조).
 메모리가 부족하면 `--jobs 2`. 결과는 `outputs/` (git 에 올리지 않음).
 
 ## 모델
@@ -57,6 +57,8 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
   T = 0 은 그대로 낫지만 긴급 먼저는 전체 납기를 약 4%p 잃는다. 건조(기본 30분)를 빼거나 2시간으로, 모델에 없는 레진 보충 · 눕혀 출력을
   넣거나 정비 인력을 0 · 2명으로 해도 결론은 같다 (`sensitivity`). 출력 속도 121 g/h 는 공개 범위 안 (`validity`).
 - **한계**: Stress 는 정상상태까지 약 160주가 걸려 100주 결과가 실제보다 덜 붐빈다. 비교용으로만 쓴다 (`stability`, 300주).
+- **한계**: 충전률(층마다 굳히는 비율) 0.32 는 유효 스캔 속도와 함께 공개 g/h 에 맞춘 값이다. 대형 껍데기 부품은 더 낮을 수 있는데,
+  0.2 까지는 결론이 같고 약 0.1 아래면 후공정이 프린터만큼 바빠져 인원 결론이 바뀐다 (`sensitivity --factors fill`).
 
 ## 프리셋
 

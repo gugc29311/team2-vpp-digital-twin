@@ -16,6 +16,7 @@ def test_sensitivity_variants_scale_one_value_each():
     assert len(vs) == 1 + 2 * len(sensitivity.FACTORS) + extra + checks   # + 공개 값 · 배수 · 모델에 없는 동작
     assert vs["dry none"] == {"DRYING_TIME": None}
     assert vs["maint none"] == {"MAINTENANCE_WORKER_COUNT": 0}
+    assert [vs[f"fill {r}"] for r in ("0.05", "0.1", "0.2")] == [{"SCAN_FILL_RATIO": r} for r in (0.05, 0.1, 0.2)]
     assert vs["refill setup x1.5"]["BUILD_SETUP_TIME"][1] == base.BUILD_SETUP_TIME[1] * 1.5
     cat = vs["orient height x0.7 depth x1.3"]["PART_CATALOG"]
     k = next(iter(cat))

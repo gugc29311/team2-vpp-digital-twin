@@ -194,6 +194,8 @@ RECOAT_TIME_PER_LAYER = ("const", 10, "s")          # 층마다 플랫폼 하강
 SCAN_SPEED_MM_S = 3000                              # 유효 스캔 속도 ⚠ = g/h 에 맞춘 값 (가속 · 점프 · 윤곽선 포함). 카탈로그는 최대 12 m/s, 실사용 8 m/s
 HATCH_SPACING_MM = 0.1                              # 레이저 선 간격 (빔 지름 0.1 mm 급) ⚠
 SCAN_FILL_RATIO = None                              # 바닥 면적 중 층마다 실제로 굳히는 비율. None = RESIN_FILL_RATIO 평균 (0.32)
+# ⚠ 출력시간에는 SCAN_FILL_RATIO ÷ SCAN_SPEED_MM_S 만 쓰임 → 0.32 는 유효 스캔 속도 3 m/s 와 한 묶음으로 g/h 에 맞춘 값.
+#   대형 껍데기 부품은 실제 비율이 더 낮을 수 있음(범퍼 사례 역산 약 2%) → 0.05 · 0.1 · 0.2 결과는 sensitivity 'fill' (v0.7.5)
 
 PART_REMOVAL_TIME = ("tri", 1, 2, 4, "min")         # 배치당 (플레이트 탈착) ⚠️
 PART_REMOVAL_TIME_PER_PART = ("tri", 10, 20, 40, "s")   # 부품당 ⚠️

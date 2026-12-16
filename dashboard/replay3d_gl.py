@@ -4,8 +4,12 @@
 
   데이터는 replay3d.build_payload 와 같다 (같은 시각 목록 · 같은 layout.json 배치 · 같은 palette).
   ① 바닥 · 구역 판 · 통로 · 방 바닥 · 조명(반구광 + 그림자 있는 태양광)
-  ② 설비: layout.json 장비 종류마다 기본 도형 모형 (SLA 프린터 · 세척기 · UV 경화기 · 시설). 시뮬레이션 설비는
-     앞면 LED 띠와 위 신호등(stack light)으로 상태 표시 — 정상은 회색, 이상만 색 (palette). 모델 미포함 장비는 반투명
+  ② 설비: layout.json 장비 종류마다 모형. [v0.8.2] LINK SL-600 · SL-1600 · SL-2300 은 dashboard/assets/photos 공개 사진 비율과
+     공식(SL-600) · 추정(1600 · 2300) 치수로 다시 만듦 (makeSL600 · makeSL1600 · makeSL2300). 세척기 · UV 경화기는 기본 모형.
+     나머지 장비(FDM · MBJ · CNC · 로봇 셀 · 측정기 · 부스 · 서버 랙 · 책상 · 지게차 · 트럭 등)는 MAKE_EXTRA: 장비 종류의 일반적인 형태,
+     크기는 layout.json. 화면 텍스처: 3D 디자인실 큰 화면 = 셀 현황(drawWall, 재생 시각), 모니터 = CAD · MES 화면.
+     상태 표시: SL 프린터는 실제 장비의 세로 · 가로 표시등 자리, 세척기 · UV 는 앞면 LED 띠와 위 신호등 — 정상은 회색, 이상만 색 (palette).
+     모델 미포함 장비는 전부 같은 모형에 표시등만 꺼진 상태 (반투명 없음)
   ③ 작업자(사람 모양, 작업 중 = 진회색 상의) · 주문 상자(방 안, 작업 중 / 대기) — 프레임 사이 보간, 방 이동은 문 · 복도 경유
   ④ 카메라: 드래그 = 이동, 오른쪽 드래그(Shift + 드래그) = 회전 · 기울기, 휠 = 커서 쪽 확대/축소, 두 번 클릭 = 가까이, Home / Top / Rotate.
      마우스를 올리면 설비 · 방 · 작업자 정보 (툴팁). 아래 방 버튼(그 방으로 이동) · Tour(공정 순서대로 둘러보기),
@@ -498,34 +502,116 @@ function window_(g, u0, u1, v0, v1, w) {
   const m = own(C.glass, { r: 0.15, m: 0.3 }); m.emissive = new THREE.Color('#C9D1D9'); m.emissiveIntensity = 0;
   b(g, u0, v0, w - 8, u1, v1, w, m, false); g.userData.glow.push(m);
 }
-function makeSLA(g, t, nWin) {
-  const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
-  const ww = (W * 0.62) / nWin, gap = W * 0.04, v0 = H * 0.33, v1 = H * 0.72, CD = Math.min(780, Dp * 0.45);
-  const body = mat(C.white, { r: 0.55 }), frame = mat(C.panel), wins = [];
-  for (let k = 0; k < nWin; k++) { const u0 = -W * 0.36 + k * (ww + gap); wins.push([u0, u0 + ww]); }
-  // hollow cabinet: build chamber behind each window (you can look in and see the plate)
-  b(g, -W / 2 + 30, 0, -Dp / 2 + 30, W / 2 - 30, 90, Dp / 2 - 30, mat(C.dark));
-  b(g, -W / 2 + 25, H - 140, -Dp / 2 + 25, W / 2 - 25, H, Dp / 2 - 25, mat(C.white2, { r: 0.5 }));
-  b(g, -W / 2, 90, fw + CD, W / 2, H - 140, Dp / 2, body);
-  b(g, -W / 2, 90, fw, W / 2, v0, fw + CD, body); b(g, -W / 2, v1, fw, W / 2, H - 140, fw + CD, body);
-  let ue = -W / 2;
-  for (const [a, c] of wins) { b(g, ue, v0, fw, a, v1, fw + CD, body); ue = c; }
-  b(g, ue, v0, fw, W / 2, v1, fw + CD, body);
-  g.userData.chambers = [];
-  for (const [a, c] of wins) {
-    const lit = own('#4A525B', { r: 0.7 }); lit.emissive = new THREE.Color('#D8E2EC'); lit.emissiveIntensity = 0;
-    b(g, a, v0, fw + CD - 8, c, v1, fw + CD, lit, false); g.userData.glow.push(lit);                          // back wall (lit while printing)
-    b(g, a - 25, v0 - 25, fw - 4, c + 25, v0, fw, frame, false); b(g, a - 25, v1, fw - 4, c + 25, v1 + 25, fw, frame, false);
-    b(g, a - 25, v0, fw - 4, a, v1, fw, frame, false); b(g, c, v0, fw - 4, c + 25, v1, fw, frame, false);
-    b(g, a, v0, fw - 6, c, v1, fw - 2, mat('#DCE6EE', { a: 0.14, r: 0.05 }), false);                           // glass
-    g.userData.chambers.push({ cu: (a + c) / 2, cw: fw + CD / 2, v0, v1, ww: c - a, CD });
+// LINK SL-600 (official outer size 1,250 × 1,335 × 2,000 mm). Proportions from the public product photos in
+// dashboard/assets/photos: rounded white top band, black front panel with a tinted build-chamber window, control column
+// (two buttons, emergency stop) left of a vertical light bar, white lower panel, black plinth on casters, side service
+// door, operator monitor and keyboard tray on a swing arm at the left side. The light bar shows the machine state.
+function hollowBody(g, W, Dp, v0, v1, fw, op, CD, m) {         // white body with a chamber opening op = [u0, u1, y0, y1]
+  const [a, c, y0, y1] = op;
+  b(g, -W / 2, v0, fw + CD, W / 2, v1, Dp / 2, m);
+  b(g, -W / 2, v0, fw, W / 2, y0, fw + CD, m); b(g, -W / 2, y1, fw, W / 2, v1, fw + CD, m);
+  b(g, -W / 2, y0, fw, a, y1, fw + CD, m); b(g, c, y0, fw, W / 2, y1, fw + CD, m);
+}
+function roundBand(g, W, Dp, y0, y1, r, m) {                     // top band with rounded front and back edges
+  const s = new THREE.Shape(), d = Dp / 2;
+  s.moveTo(-d, y0); s.lineTo(d, y0); s.lineTo(d, y1 - r); s.quadraticCurveTo(d, y1, d - r, y1);
+  s.lineTo(-d + r, y1); s.quadraticCurveTo(-d, y1, -d, y1 - r); s.closePath();
+  const x = mesh(sideExtrude(s, W), m); g.add(x); return x;
+}
+function casters(g, W, Dp, h) {
+  const dk = mat(C.dark, { r: 0.5 }), st = mat(C.steel, { m: 0.6, r: 0.35 });
+  for (const su of [-1, 1]) for (const sw of [-1, 1]) {
+    const u = su * (W / 2 - 90), w = sw * (Dp / 2 - 90);
+    cyl(g, u, h * 0.3, w, 22, h * 0.7, st); cyl(g, u + su * 60, 0, w, 34, h * 0.25, st);           // leveling foot
+    const wh = mesh(CYL, dk); wh.scale.set(h * 0.56, 40, h * 0.56); wh.rotation.z = Math.PI / 2; wh.position.set(u - su * 40, h * 0.28, w); g.add(wh);  // caster wheel
   }
-  b(g, W * 0.33, H * 0.5, fw - 12, W * 0.45, H * 0.64, fw, mat(C.dark, { r: 0.3 }), false);        // touch panel
-  b(g, W * 0.345, H * 0.515, fw - 14, W * 0.435, H * 0.625, fw - 12, mat('#3E6E8C', { r: 0.2 }), false);  // screen
-  ledStrip(g, -W * 0.44, W * 0.44, H - 205, H - 175, fw);
-  b(g, -W / 2 - 4, 90, -Dp * 0.1, -W / 2, H - 140, Dp * 0.1, mat(C.panel), false);                  // side seam
-  detailFront(g, W, H, fw);
-  stackLight(g, W / 2 - 120, -Dp / 2 + 120, H);
+}
+function makeSL600(g, t) {
+  const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
+  const white = mat('#F4F5F6', { r: 0.45 }), black = mat('#1E2125', { r: 0.4, m: 0.1 }), side = mat('#E3E6E9', { r: 0.5 });
+  const vb = 0.065 * H, v1 = 0.10 * H, vk = 0.455 * H, vh = 0.86 * H;
+  const op = [-0.193 * W, 0.422 * W, 0.53 * H, 0.83 * H], CD = Math.min(760, Dp * 0.55);
+  casters(g, W, Dp, vb);
+  b(g, -W / 2 + 15, vb, fw + 15, W / 2 - 15, v1, Dp / 2 - 15, black);                                // plinth
+  hollowBody(g, W, Dp, v1, vh, fw, op, CD, white);
+  roundBand(g, W, Dp, vh, H, 150, white);
+  // black front panel around the window + tinted glass
+  const fz0 = fw - 4, fz1 = fw;
+  b(g, -W / 2, vk, fz0, W / 2, op[2], fz1, black, false); b(g, -W / 2, op[3], fz0, W / 2, vh, fz1, black, false);
+  b(g, -W / 2, op[2], fz0, op[0], op[3], fz1, black, false); b(g, op[1], op[2], fz0, W / 2, op[3], fz1, black, false);
+  b(g, op[0], op[2], fw - 6, op[1], op[3], fw - 2, mat('#2A3036', { a: 0.42, r: 0.05, m: 0.2 }), false);
+  const lit = own('#3A4149', { r: 0.7 }); lit.emissive = new THREE.Color('#D8E2EC'); lit.emissiveIntensity = 0;
+  b(g, op[0], op[2], fw + CD - 8, op[1], op[3], fw + CD, lit, false); g.userData.glow.push(lit);
+  // vertical light bar = machine state (brand cyan on the real machine, state colour here)
+  const bar = own(LED.Idle, {}); bar.emissive = new THREE.Color(LED.Idle); bar.emissiveIntensity = 0.15;
+  b(g, -0.3 * W, v1, fw - 8, -0.272 * W, vh, fw, bar, false); g.userData.leds.push(bar);
+  // control column: two buttons and the emergency stop
+  for (const du of [-0.43, -0.37]) cyl(g, du * W, 0.70 * H, fw - 8, 16, 12, mat('#E8EAED'), 'w');
+  b(g, -0.425 * W, 0.6 * H, fw - 10, -0.375 * W, 0.6 * H + 62, fw, mat('#E3B400', { r: 0.4 }), false);
+  cyl(g, -0.4 * W, 0.6 * H + 31, fw - 18, 17, 10, mat('#C62828', { r: 0.4 }), 'w');
+  b(g, 0.26 * W, 0.885 * H, fw - 2, 0.46 * W, 0.905 * H, fw + 2, mat('#7C858F'), false);              // badge strip
+  // right side: service door with hinges and handle
+  const sx = W / 2;
+  b(g, sx, 0.3 * H, -0.28 * Dp, sx + 5, 0.75 * H, 0.33 * Dp, side, false);
+  for (const v of [0.36, 0.52, 0.68]) b(g, sx + 5, v * H, -0.29 * Dp - 20, sx + 16, v * H + 60, -0.29 * Dp + 10, mat(C.steel, { m: 0.6 }), false);
+  b(g, sx + 5, 0.5 * H, 0.27 * Dp, sx + 18, 0.56 * H, 0.29 * Dp, mat(C.dark), false);
+  // top: four recessed lift handles
+  for (const [u, w] of [[-0.25, -0.15], [0.25, -0.15], [-0.05, -0.33], [0.05, 0.3]]) b(g, u * W - 55, H - 4, w * Dp - 12, u * W + 55, H + 1, w * Dp + 12, mat('#5F6670'), false);
+  // operator station on a swing arm (left side)
+  const ax = -W / 2, st = mat('#D5D9DE', { r: 0.4, m: 0.2 });
+  b(g, ax - 30, 0.42 * H, fw + 120, ax, 0.5 * H, fw + 220, st);
+  b(g, ax - 330, 0.455 * H, fw + 140, ax - 30, 0.475 * H, fw + 200, st);
+  b(g, ax - 640, 0.48 * H, fw + 30, ax - 140, 0.495 * H, fw + 330, mat('#F2F3F5', { r: 0.5 }));         // keyboard tray
+  b(g, ax - 560, 0.495 * H, fw + 70, ax - 230, 0.5 * H, fw + 200, mat(C.dark), false);                   // keyboard
+  b(g, ax - 430, 0.5 * H, fw + 250, ax - 380, 0.66 * H, fw + 290, st);                                   // monitor post
+  b(g, ax - 660, 0.66 * H, fw + 220, ax - 145, 0.815 * H, fw + 260, mat('#15181B', { r: 0.3 }));         // monitor
+  b(g, ax - 645, 0.668 * H, fw + 216, ax - 160, 0.807 * H, fw + 220, mat('#26303A', { r: 0.15 }), false);
+  g.userData.chambers = [{ cu: (op[0] + op[1]) / 2, cw: fw + CD / 2, v0: op[2], v1: op[3], ww: op[1] - op[0], CD }];
+}
+// LINK SL-1600 (size estimated from photos): long cabinet, four front sections, tinted window band with a light strip
+// under it, small operator screen in the third section, grey side module with cabinet doors.
+function makeSL1600(g, t) {
+  const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
+  const white = mat('#F4F5F6', { r: 0.45 }), seam = mat('#C9CED4'), grey = mat('#A9AFB6', { r: 0.5 });
+  const vb = 0.055 * H, vw0 = 0.47 * H, vw1 = 0.80 * H;
+  b(g, -W / 2 + 10, 0, fw + 10, W / 2 - 10, vb, Dp / 2 - 10, mat('#1E2125'));
+  b(g, -W / 2, vb, fw, W / 2, 0.9 * H, Dp / 2, white);
+  roundBand(g, W, Dp, 0.9 * H, H, 120, white);
+  b(g, -W / 2, vw0, fw - 4, W / 2, vw1, fw, mat('#2B3036', { r: 0.2, m: 0.2 }), false);
+  for (let k = 1; k < 4; k++) b(g, -W / 2 + k * W / 4 - 3, vb, fw - 6, -W / 2 + k * W / 4 + 3, H, fw, seam, false);
+  const bar = own(LED.Idle, {}); bar.emissive = new THREE.Color(LED.Idle); bar.emissiveIntensity = 0.15;
+  b(g, -W / 2, vw0 - 30, fw - 8, W / 2, vw0 - 12, fw, bar, false); g.userData.leds.push(bar);
+  b(g, 0.07 * W, 0.63 * H, fw - 8, 0.13 * W, 0.74 * H, fw - 4, mat('#4E6E86', { r: 0.2 }), false);       // screen
+  for (let k = 0; k < 4; k++) cyl(g, 0.075 * W + k * 40, 0.6 * H, fw - 8, 9, 8, mat('#E8EAED'), 'w');
+  b(g, W / 2, vb, -Dp / 2, W / 2 + 6, 0.9 * H, Dp / 2, grey, false);                                       // side module
+  for (const [v0, v1] of [[0.08, 0.42], [0.46, 0.86]]) for (const w of [-0.42, 0.02]) {
+    b(g, W / 2 + 6, v0 * H, w * Dp, W / 2 + 12, v1 * H, (w + 0.4) * Dp, mat('#B8BEC5', { r: 0.5 }), false);
+    b(g, W / 2 + 12, (v0 + v1) / 2 * H, (w + 0.36) * Dp, W / 2 + 22, (v0 + v1) / 2 * H + 70, (w + 0.38) * Dp, mat(C.dark), false); }
+}
+// LINK SL-2300 (size estimated from photos): centre build module with a two-step hood and tinted window band,
+// left and right service towers with vertical handle slots, black plinth.
+function makeSL2300(g, t) {
+  const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
+  const white = mat('#F4F5F6', { r: 0.45 }), dark = mat('#1E2125'), seam = mat('#C9CED4');
+  const vb = 0.06 * H, ct = 0.27 * W;
+  b(g, -W / 2 - 40, 0, fw - 40, W / 2 + 40, vb * 0.5, Dp / 2 + 40, dark);
+  for (const s of [-1, 1]) {
+    const u0 = s < 0 ? -W / 2 : ct, u1 = s < 0 ? -ct : W / 2;
+    b(g, u0, vb * 0.5, fw + 10, u1, vb, Dp / 2 - 10, dark);
+    b(g, u0, vb, fw, u1, 0.72 * H, Dp / 2, white);
+    b(g, u0, 0.72 * H, fw, u1, 0.77 * H, Dp / 2, white);
+    b(g, u0, 0.475 * H, fw - 4, u1, 0.482 * H, fw, seam, false);
+    const uc = (u0 + u1) / 2; b(g, uc - 22, 0.55 * H, fw - 10, uc + 22, 0.68 * H, fw, dark, false);           // handle slot
+  }
+  b(g, -ct, vb * 0.5, fw + 10, ct, vb, Dp / 2 - 10, dark);
+  b(g, -ct, vb, fw, ct, 0.72 * H, Dp / 2, white);
+  b(g, -ct, 0.37 * H, fw - 4, ct, 0.61 * H, fw, mat('#2B3036', { r: 0.2, m: 0.2 }), false);
+  b(g, -3, vb, fw - 6, 3, 0.72 * H, fw, seam, false);
+  b(g, -ct - 0.02 * W, 0.72 * H, fw - 30, ct + 0.02 * W, 0.86 * H, Dp / 2 - 60, white);                     // hood
+  b(g, -ct - 0.02 * W, 0.72 * H, fw - 32, ct + 0.02 * W, 0.735 * H, fw - 26, mat('#9AA1AA'), false);
+  b(g, -ct + 0.04 * W, 0.86 * H, fw + 60, ct - 0.04 * W, H, Dp / 2 - 120, white);
+  const bar = own(LED.Idle, {}); bar.emissive = new THREE.Color(LED.Idle); bar.emissiveIntensity = 0.15;
+  b(g, -ct, 0.355 * H, fw - 8, ct, 0.365 * H, fw, bar, false); g.userData.leds.push(bar);
 }
 // close-up details shared by the cabinets: door seams, handles, vent slats, kick plate, top service hatch, badge
 function detailFront(g, W, H, fw) {
@@ -566,41 +652,293 @@ function makeCabinet(g, t, kind) {
 }
 function legs4(g, W, Dp, H, m) { for (const su of [-1, 1]) for (const sw of [-1, 1]) b(g, su * W / 2 - 30 * su - 20, 0, sw * Dp / 2 - 30 * sw - 20, su * W / 2 - 30 * su + 20, H, sw * Dp / 2 - 30 * sw + 20, m); }
 function table(g, W, Dp, H) { b(g, -W / 2, H - 40, -Dp / 2, W / 2, H, Dp / 2, mat(C.table)); legs4(g, W, Dp, H - 40, mat(C.steel, { m: 0.5 })); }
+// [v0.8.2] the other factory equipment as solid models (proportions of common products of each kind, sizes from
+// layout.json). Not simulated machines are switched off. Screens show a CAD view (3D design room), an MES page
+// (MES room) and the live cell status (video wall, follows the replay).
+const K = { wh: mat('#F4F5F6', { r: 0.45 }), lg: mat('#E3E6E9', { r: 0.5 }), mg: mat('#B9BFC6', { r: 0.5 }), dg: mat('#5A6068', { r: 0.45 }),
+            bk: mat('#1E2125', { r: 0.4, m: 0.1 }), st: mat(C.steel, { m: 0.6, r: 0.35 }), win: mat('#2A3036', { r: 0.15, m: 0.3 }),
+            gl: mat('#DCE6EE', { a: 0.2, r: 0.05 }), pc: mat('#E8EEF2', { a: 0.16, r: 0.05 }), rb: mat('#2B2F35', { r: 0.8 }),
+            red: mat('#B23A3A', { r: 0.4 }), wood: mat('#C2A57E', { r: 0.8 }), box: mat('#CDB590', { r: 0.85 }),
+            arm: mat('#EDEEF0', { r: 0.35 }), seat: mat('#3A3F46', { r: 0.7 }) };
+function cylU(g, u, v, w, r, len, m) { const x = mesh(CYL, m); x.scale.set(2 * r, len, 2 * r); x.rotation.z = Math.PI / 2; x.position.set(u, v, w); g.add(x); return x; }
+function wheelW(g, u, v, w, r, wd) { const x = cyl(g, u, v, w, r, wd, K.rb, 'w'); cyl(g, u, v, w, r * 0.55, wd + 6, K.st, 'w'); return x; }
+function rot(g, x, y, z, ry, rx, rz) { const q = new THREE.Group(); q.position.set(x, y, z); q.rotation.set(rx || 0, ry || 0, rz || 0); g.add(q); return q; }
+// screens: unlit plane facing the front (-w); world.scale.z = -1, so the texture is flipped back with scale.x
+const TEX = {};
+function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.userData = { c }; return t; }
+function screen(g, cu, cv, w, sw, sh, tex) {
+  const m = mesh(new THREE.PlaneGeometry(sw, sh), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }), false);
+  m.rotation.y = Math.PI; m.scale.x = -1; m.position.set(cu, cv, w); g.add(m); return m;
+}
+const FONT = 'InterMES, Arial, sans-serif';
+function texCAD() { return TEX.cad || (TEX.cad = canvasTex(512, 320, (x, W, H) => {
+  x.fillStyle = '#2B3038'; x.fillRect(0, 0, W, H); x.fillStyle = '#3A4049'; x.fillRect(0, 0, W, 22); x.fillRect(0, 22, 70, H);
+  x.fillStyle = '#353B44'; x.fillRect(W - 110, 22, 110, H);
+  for (let k = 0; k < 9; k++) { x.fillStyle = '#5A6270'; x.fillRect(12, 34 + k * 30, 46, 18); }
+  for (let k = 0; k < 11; k++) { x.fillStyle = k === 3 ? '#137A79' : '#59606B'; x.fillRect(W - 100, 32 + k * 22, 70 - (k % 3) * 14, 9); }
+  x.strokeStyle = '#3F4651'; x.lineWidth = 1;
+  for (let k = 0; k < 14; k++) { x.beginPath(); x.moveTo(70 + k * 24, H); x.lineTo(150 + k * 14, 150); x.stroke(); }
+  for (let k = 0; k < 6; k++) { x.beginPath(); x.moveTo(70, 160 + k * 28); x.lineTo(W - 110, 160 + k * 28); x.stroke(); }
+  const gr = x.createLinearGradient(150, 70, 330, 230); gr.addColorStop(0, '#E9ECEF'); gr.addColorStop(1, '#8E98A4');
+  x.fillStyle = gr; x.beginPath(); x.ellipse(240, 160, 115, 62, -0.15, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#7FB8C9'; x.lineWidth = 2; x.beginPath(); x.ellipse(240, 160, 115, 62, -0.15, 0, Math.PI * 2); x.stroke();
+  x.beginPath(); x.ellipse(240, 152, 70, 34, -0.15, 0, Math.PI * 2); x.stroke();
+  x.fillStyle = '#AEB4BB'; x.font = `600 12px ${FONT}`; x.fillText('lamp_lens_v3.stl', 80, 15);
+})); }
+function texMES() { return TEX.mes || (TEX.mes = canvasTex(512, 320, (x, W, H) => {
+  x.fillStyle = '#F4F5F7'; x.fillRect(0, 0, W, H); x.fillStyle = '#23272D'; x.fillRect(0, 0, W, 30);
+  x.fillStyle = '#FFFFFF'; x.font = `700 15px ${FONT}`; x.fillText('MES · Orders', 12, 20);
+  for (let k = 0; k < 4; k++) { x.fillStyle = '#FFFFFF'; x.fillRect(12 + k * 124, 42, 114, 58); x.fillStyle = '#8A929C'; x.fillRect(22 + k * 124, 54, 50, 7);
+    x.fillStyle = '#2B2F35'; x.fillRect(22 + k * 124, 70, 64 - k * 9, 18); }
+  x.fillStyle = '#FFFFFF'; x.fillRect(12, 110, 300, 198); x.fillRect(322, 110, 178, 198);
+  for (let k = 0; k < 9; k++) { x.fillStyle = k % 2 ? '#F4F5F7' : '#FFFFFF'; x.fillRect(16, 118 + k * 20, 292, 18);
+    x.fillStyle = '#5F6670'; x.fillRect(22, 124 + k * 20, 60, 6); x.fillRect(110, 124 + k * 20, 90, 6);
+    x.fillStyle = k === 2 ? '#C62828' : k === 5 ? '#F2A900' : '#AEB4BB'; x.fillRect(230, 123 + k * 20, 40, 8); }
+  for (let k = 0; k < 7; k++) { const h = 30 + ((k * 37) % 110); x.fillStyle = k === 4 ? '#137A79' : '#5A6270'; x.fillRect(334 + k * 23, 296 - h, 14, h); }
+})); }
+function texRack() { return TEX.rack || (TEX.rack = canvasTex(128, 512, (x, W, H) => {
+  x.fillStyle = '#14171A'; x.fillRect(0, 0, W, H); let y = 8;
+  const units = [2, 1, 1, 2, 1, 1, 4, 2, 1, 1, 2, 2, 1, 4, 2, 1, 1, 2];
+  for (const u of units) { const h = u * 11.5 - 2; if (y + h > H - 8) break;
+    x.fillStyle = u === 4 ? '#2E333A' : '#3A4048'; x.fillRect(8, y, W - 16, h);
+    x.fillStyle = '#23272D'; for (let k = 0; k < 8; k++) x.fillRect(14 + k * 9, y + 3, 5, h - 6);
+    x.fillStyle = '#7FD08A'; x.fillRect(W - 26, y + 3, 4, 3); x.fillStyle = (y * 7) % 3 ? '#6FA8D6' : '#7FD08A'; x.fillRect(W - 19, y + 3, 4, 3);
+    y += h + 2; }
+})); }
+const WALL = { tex: null };
+function drawWall(fa) {
+  const t = WALL.tex; if (!t) return;
+  const c = t.userData.c, x = c.getContext('2d'), W = c.width, H = c.height;
+  x.fillStyle = '#F4F5F7'; x.fillRect(0, 0, W, H); x.fillStyle = '#23272D'; x.fillRect(0, 0, W, 64);
+  x.fillStyle = '#FFFFFF'; x.font = `700 30px ${FONT}`; x.fillText('Resin print cell · live', 24, 43);
+  x.textAlign = 'right'; x.font = `600 26px ${FONT}`; x.fillText(fa.l, W - 24, 42); x.textAlign = 'left';
+  [['WIP', fa.k[0]], ['Completed', fa.k[1]], ['Late (open)', fa.k[2]]].forEach(([n, v], k) => {
+    x.fillStyle = '#FFFFFF'; x.fillRect(24 + k * 330, 84, 310, 120);
+    x.fillStyle = '#6B737D'; x.font = `600 24px ${FONT}`; x.fillText(n, 44 + k * 330, 122);
+    x.fillStyle = k === 2 && v > 0 ? '#C62828' : '#23272D'; x.font = `700 56px ${FONT}`; x.fillText(String(v), 44 + k * 330, 186); });
+  x.fillStyle = '#FFFFFF'; x.fillRect(24, 224, 470, 330); x.fillRect(518, 224, 482, 330);
+  x.fillStyle = '#6B737D'; x.font = `600 22px ${FONT}`; x.fillText('Machines', 44, 258); x.fillText('Queue by room', 538, 258);
+  SIM.slice(0, 6).forEach((s, k) => { const st = D.states[fa.m[s.unit]], col = LED[st.key] || LED.Idle, y = 300 + k * 42;
+    x.fillStyle = '#23272D'; x.font = `700 24px ${FONT}`; x.fillText(s.name, 44, y);
+    x.fillStyle = col; x.fillRect(200, y - 22, 150, 30); x.fillStyle = ink(col); x.font = `600 20px ${FONT}`; x.fillText(st.key, 212, y); });
+  D.rooms.filter(r => !r.corridor).slice(0, 7).forEach((r, k) => { const [wait, proc] = fa.r[D.rooms.indexOf(r)] || [0, 0], y = 296 + k * 36;
+    x.fillStyle = '#4A515B'; x.font = `600 19px ${FONT}`; x.fillText(r.label.split(' (')[0].slice(0, 14), 538, y);
+    x.fillStyle = '#5A6270'; x.fillRect(720, y - 16, Math.min(260, proc * 26), 18);
+    x.fillStyle = wait >= 10 ? '#F2A900' : '#C9CED4'; x.fillRect(720 + Math.min(260, proc * 26), y - 16, Math.min(260, wait * 14), 18); });
+  t.needsUpdate = true;
+}
+function chair(g, u, w, face) {               // office chair, seat front toward face (radians around v)
+  const q = rot(g, u, 0, w, face);
+  for (let k = 0; k < 5; k++) { const a = k * Math.PI * 2 / 5, s = rot(q, 0, 40, 0, a); b(s, -14, -14, 0, 14, 14, 280, K.bk, false); cyl(q, Math.sin(a) * 270, 0, Math.cos(a) * 270, 22, 30, K.bk); }
+  cyl(q, 0, 40, 0, 26, 380, K.st); b(q, -240, 420, -230, 240, 490, 230, K.seat); b(q, -230, 500, 190, 230, 1050, 250, K.seat);
+  for (const s of [-1, 1]) { b(q, s * 250 - 15, 490, -60, s * 250 + 15, 680, -30, K.bk, false); b(q, s * 250 - 30, 680, -200, s * 250 + 30, 700, 80, K.bk, false); }
+  return q;
+}
+function monitor(g, u, v, w, tex, ang) {         // 24-inch monitor on a stand, screen facing -w
+  const q = rot(g, u, v, w, ang || 0);
+  b(q, -110, 0, -90, 110, 12, 90, K.bk); b(q, -25, 12, 20, 25, 330, 50, K.bk);
+  b(q, -280, 140, -20, 280, 470, 20, K.bk); screen(q, 0, 305, -21, 535, 305, tex); return q;
+}
+function makeDesk(g, t, e) {
+  const W = t.W, Dp = t.D, H = 740, fw = -Dp / 2, cad = String(e && e.id || '').startsWith('DS');
+  table(g, W, Dp, H); b(g, -W / 2 + 60, H - 340, Dp / 2 - 60, W / 2 - 60, H - 40, Dp / 2 - 40, mat(C.table), false);   // modesty panel
+  monitor(g, -290, H, Dp / 2 - 200, cad ? texCAD() : texMES(), 0.12); monitor(g, 290, H, Dp / 2 - 200, cad ? texCAD() : texMES(), -0.12);
+  b(g, -230, H, fw + 140, 230, H + 22, fw + 290, K.dg, false); b(g, 300, H, fw + 170, 360, H + 25, fw + 270, K.dg, false);   // keyboard, mouse
+  b(g, W / 2 - 300, 0, Dp / 2 - 520, W / 2 - 100, 460, Dp / 2 - 80, K.bk);                                                // PC tower
+  if (cad) { b(g, -W / 2 + 120, H, fw + 120, -W / 2 + 380, H + 14, fw + 300, K.lg, false); }                                // sketch pad
+  chair(g, 0, fw - 380, Math.PI);
+}
+const MAKE_EXTRA = {
+  fdm: (g, t) => {                               // enclosed FDM printer on a material cabinet
+    const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2, vb = H * 0.42, CD = Dp * 0.72;
+    b(g, -W / 2 + 20, 0, fw + 20, W / 2 - 20, 60, Dp / 2 - 20, K.bk);
+    b(g, -W / 2, 60, fw, W / 2, vb, Dp / 2, K.lg);
+    for (const v of [60 + (vb - 60) / 2, vb]) b(g, -W / 2 + 20, v - 6, fw - 2, W / 2 - 20, v - 2, fw, K.mg, false);
+    for (const v of [60 + (vb - 60) * 0.3, 60 + (vb - 60) * 0.8]) b(g, -90, v, fw - 22, 90, v + 16, fw, K.st, false);
+    hollowBody(g, W, Dp, vb, H - 90, fw, [-W * 0.4, W * 0.4, vb + 60, H - 160], CD, K.wh);
+    b(g, -W / 2, H - 90, fw + 10, W / 2, H, Dp / 2, K.lg);
+    b(g, -W * 0.4, vb + 60, fw + CD - 8, W * 0.4, H - 160, fw + CD, K.dg, false);              // inside back wall
+    b(g, -W * 0.3, vb + 150, fw + 70, W * 0.3, vb + 165, fw + CD - 40, K.bk);                     // build plate
+    b(g, -W * 0.39, H - 250, fw + 120, W * 0.39, H - 235, fw + 135, K.st, false); b(g, -W * 0.39, H - 250, fw + CD - 80, W * 0.39, H - 235, fw + CD - 65, K.st, false);
+    b(g, -W * 0.1, H - 260, fw + 120, -W * 0.1 + 15, H - 245, fw + CD - 65, K.st, false);
+    b(g, -W * 0.1 - 40, H - 300, fw + 260, -W * 0.1 + 55, H - 220, fw + 350, K.bk, false);       // print head
+    b(g, -W * 0.42, vb + 40, fw - 8, W * 0.42, H - 140, fw - 2, K.gl, false);                     // glass door
+    b(g, W * 0.36, vb + 260, fw - 20, W * 0.39, vb + 420, fw - 8, K.st, false);
+    b(g, -W * 0.38, H - 82, fw - 4, -W * 0.18, H - 20, fw + 10, K.bk, false);                    // touch screen
+    ledStrip(g, W * 0.05, W * 0.4, H - 60, H - 48, fw + 10);
+  },
+  mbj: (g, t) => {                               // industrial metal printer (binder jet / powder bed): glovebox door, control column, filter unit
+    const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2, vt = H - 260;
+    b(g, -W / 2 + 30, 0, fw + 30, W / 2 - 30, 100, Dp / 2 - 30, K.bk);
+    b(g, -W / 2, 100, fw, W / 2, vt, Dp / 2, K.lg);
+    b(g, -W / 2 + 40, 160, fw - 18, W * 0.18, vt - 60, fw, K.wh);                                 // door
+    b(g, -W * 0.34, vt - 620, fw - 24, W * 0.04, vt - 220, fw - 18, K.win, false);               // window
+    for (const u of [-W * 0.26, -W * 0.04]) { const r = mesh(new THREE.TorusGeometry(85, 18, 10, 32), K.bk); r.position.set(u, vt - 820, fw - 22); g.add(r);
+      cyl(g, u, vt - 820, fw - 20, 80, 6, K.dg, 'w'); }                                           // glove ports
+    b(g, W * 0.12, 500, fw - 40, W * 0.15, vt - 500, fw - 18, K.st, false);                       // door handle
+    b(g, W * 0.22, 160, fw - 6, W / 2 - 40, vt - 60, fw, K.mg, false);                           // control column
+    b(g, W * 0.25, vt - 640, fw - 30, W / 2 - 70, vt - 330, fw - 6, K.bk, false);
+    b(g, W * 0.265, vt - 620, fw - 34, W / 2 - 85, vt - 350, fw - 30, mat('#3E6E8C', { r: 0.2 }), false);
+    cyl(g, W * 0.36, vt - 780, fw - 20, 32, 30, K.red, 'w');
+    b(g, -W / 2 + 80, vt, -Dp * 0.05, W * 0.15, H, Dp / 2 - 60, K.wh);                          // filter / gas unit on top
+    cyl(g, W * 0.3, vt, Dp * 0.2, 110, 200, K.st);
+    ledStrip(g, -W / 2 + 60, W * 0.18, vt - 45, vt - 30, fw - 18);
+    stackLight(g, W / 2 - 120, -Dp / 2 + 120, vt);
+  },
+  cnc: (g, t) => {                               // vertical machining centre: sliding doors, pendant, chip bin
+    const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
+    b(g, -W / 2 + 40, 0, fw + 40, W / 2 - 40, 120, Dp / 2 - 40, K.bk);
+    b(g, -W / 2, 120, fw, W / 2, H * 0.36, Dp / 2, K.mg);
+    b(g, -W / 2, H * 0.36, fw + 60, W / 2, H - 80, Dp / 2, K.wh);
+    b(g, -W / 2 + 20, H - 80, fw + 80, W / 2 - 20, H, Dp / 2 - 20, K.lg);
+    b(g, -W / 2, H * 0.36, fw, W / 2, H * 0.36 + 60, fw + 60, K.mg);
+    for (const [u0, u1] of [[-W * 0.44, -W * 0.13], [-W * 0.15, W * 0.16]]) {
+      b(g, u0, H * 0.36 + 60, fw + 20, u1, H * 0.88, fw + 50, K.wh);
+      b(g, u0 + 60, H * 0.45, fw + 14, u1 - 60, H * 0.82, fw + 20, K.win, false);
+      b(g, u1 - 50, H * 0.55, fw - 10, u1 - 30, H * 0.72, fw + 20, K.st, false); }
+    b(g, -W / 2, H * 0.88, fw + 20, W / 2, H * 0.88 + 50, fw + 60, K.bk, false);
+    const p = rot(g, W * 0.34, H * 0.42, fw - 80, 0.25);                                       // control pendant
+    b(p, -210, 0, -40, 210, 640, 60, K.bk); b(p, -180, 330, -46, 180, 600, -40, mat('#3E6E8C', { r: 0.2 }), false);
+    for (let k = 0; k < 4; k++) b(p, -170, 60 + k * 60, -46, 170, 100 + k * 60, -40, K.dg, false);
+    b(g, W * 0.3, 0, Dp * 0.15, W / 2, 500, Dp / 2, K.dg);                                     // chip bin
+    ledStrip(g, -W * 0.44, W * 0.16, H * 0.9, H * 0.9 + 25, fw + 20);
+    stackLight(g, W / 2 - 120, Dp / 2 - 150, H);
+  },
+  robot_cell: (g, t) => {                        // robot post-processing cell: guard frame with clear panels, 6-axis arm, fixture table
+    const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2, fr = mat('#4A4F56', { r: 0.4, m: 0.3 });
+    b(g, -W / 2, 0, fw, W / 2, 60, Dp / 2, K.mg);
+    for (const su of [-1, 1]) for (const sw of [-1, 1]) b(g, su * W / 2 - 25, 60, sw * Dp / 2 - 25, su * W / 2 + 25, H, sw * Dp / 2 + 25, fr);
+    for (const v of [H - 40, 900]) { b(g, -W / 2, v, fw - 20, W / 2, v + 40, fw + 20, fr, false); b(g, -W / 2, v, Dp / 2 - 20, W / 2, v + 40, Dp / 2 + 20, fr, false);
+      b(g, -W / 2 - 20, v, fw, -W / 2 + 20, v + 40, Dp / 2, fr, false); b(g, W / 2 - 20, v, fw, W / 2 + 20, v + 40, Dp / 2, fr, false); }
+    b(g, -W / 2 + 25, 200, fw - 4, W / 2 - 25, H - 40, fw + 4, K.pc, false); b(g, -W / 2 + 25, 200, Dp / 2 - 4, W / 2 - 25, H - 40, Dp / 2 + 4, K.pc, false);
+    b(g, -W / 2 - 4, 200, fw + 25, -W / 2 + 4, H - 40, Dp / 2 - 25, K.pc, false); b(g, W / 2 - 4, 200, fw + 25, W / 2 + 4, H - 40, Dp / 2 - 25, K.pc, false);
+    b(g, -W * 0.3, 60, fw + 120, W * 0.3, 780, fw + 480, K.st); b(g, -W * 0.28, 780, fw + 140, W * 0.28, 800, fw + 460, K.dg, false);   // fixture table
+    b(g, -120, 800, fw + 240, 80, 900, fw + 360, mat('#CBC2AF'), false);                                                                // part on fixture
+    const base = rot(g, 0, 60, Dp * 0.18, 0); cyl(base, 0, 0, 0, 200, 140, K.bk); cyl(base, 0, 140, 0, 160, 220, K.arm);
+    const sh = rot(base, 0, 420, 0, 0, -0.55); const j1 = mesh(SPH, K.bk); j1.scale.setScalar(200); sh.add(j1);
+    b(sh, -75, 0, -75, 75, 620, 75, K.arm);
+    const el = rot(sh, 0, 620, 0, 0, -1.65); const j2 = mesh(SPH, K.bk); j2.scale.setScalar(160); el.add(j2);
+    b(el, -60, 0, -60, 60, 520, 60, K.arm); cyl(el, 0, 520, 0, 45, 90, K.bk); cyl(el, 0, 610, 0, 22, 110, K.st);
+    b(g, W / 2 - 330, 60, Dp / 2 - 260, W / 2 - 60, 900, Dp / 2 - 60, K.lg);                     // controller
+    ledStrip(g, -W * 0.3, W * 0.3, H - 30, H - 10, fw - 20);
+  },
+  cmm: (g, t) => {                               // bridge CMM: granite table on a stand, moving bridge, Z ram with probe
+    const W = t.W, Dp = t.D, H = t.H, gr = mat('#3B3F45', { r: 0.35 });
+    legs4(g, W - 100, Dp - 100, 620, K.dg); b(g, -W / 2 + 40, 300, -Dp / 2 + 40, W / 2 - 40, 340, Dp / 2 - 40, K.dg, false);
+    b(g, -W / 2, 620, -Dp / 2, W / 2, 820, Dp / 2, gr);
+    const by = 0.05 * Dp;
+    for (const s of [-1, 1]) b(g, s * (W / 2 - 90) - 55, 820, by - 120, s * (W / 2 - 90) + 55, H - 160, by + 120, K.arm);
+    b(g, -W / 2 + 20, H - 160, by - 140, W / 2 - 20, H, by + 140, K.arm);
+    b(g, -110, H - 240, by - 160, 110, H + 40, by + 160, K.lg);                                  // carriage
+    b(g, -45, 1050, by - 45, 45, H - 120, by + 45, K.st);                                         // Z ram
+    cyl(g, 0, 990, by, 14, 60, K.bk); const tip = mesh(SPH, K.red, false); tip.scale.setScalar(26); tip.position.set(0, 985, by); g.add(tip);
+    b(g, -200, 820, -Dp * 0.25, 160, 900, Dp * 0.05, mat('#CBC2AF'), false);                     // part
+    b(g, W / 2 - 280, 820, -Dp / 2 + 40, W / 2 - 60, 870, -Dp / 2 + 200, K.bk, false);            // joystick box
+    ledStrip(g, -W * 0.3, W * 0.3, H - 120, H - 100, by - 142);
+  },
+  booth: (g, t) => {                             // support removal: downdraft bench with hood, lamp, extraction duct and hand tools
+    g = rot(g, 0, 0, 0, -Math.PI / 2);           // open side toward +u, where the post-processing workers stand
+    const W = t.D, Dp = t.W, H = t.H, fw = -Dp / 2;
+    b(g, -W / 2, 0, fw + 20, W / 2, 820, Dp / 2, K.lg);
+    b(g, -2, 60, fw + 16, 2, 800, fw + 20, K.mg, false);
+    for (const s of [-1, 1]) b(g, s * 60 - 8, 640, fw + 8, s * 60 + 8, 720, fw + 20, K.st, false);
+    b(g, -W / 2, 820, fw, W / 2, 860, Dp / 2, K.dg);                                              // perforated top
+    for (let k = 0; k < 7; k++) b(g, -W / 2 + 60, 861, fw + 60 + k * 90, W / 2 - 60, 864, fw + 80 + k * 90, K.bk, false);
+    b(g, -W / 2, 860, Dp / 2 - 40, W / 2, H, Dp / 2, K.wh);
+    for (const s of [-1, 1]) b(g, s * W / 2 - 20, 860, fw + 120, s * W / 2 + 20, H, Dp / 2, K.wh);
+    b(g, -W / 2 - 20, H - 220, fw + 60, W / 2 + 20, H, Dp / 2, K.wh);
+    const lm = own('#FFFFFF', { r: 0.3 }); lm.emissive = new THREE.Color('#FFFFFF'); lm.emissiveIntensity = 0.5; b(g, -W * 0.4, H - 230, fw + 120, W * 0.4, H - 220, fw + 220, lm, false);
+    cyl(g, 0, H, Dp * 0.1, 110, 260, K.st);
+    b(g, -W * 0.3, 864, fw + 150, -W * 0.05, 900, fw + 330, K.lg, false); b(g, -W * 0.24, 900, fw + 190, -W * 0.12, 960, fw + 280, mat('#CBC2AF'), false);
+    b(g, W * 0.1, 864, fw + 160, W * 0.3, 880, fw + 190, K.red, false); b(g, W * 0.12, 864, fw + 230, W * 0.32, 878, fw + 250, K.bk, false);
+  },
+  inspect_station: (g, t) => {                   // inspection bench: magnifier lamp on an arm, microscope monitor, gauges
+    const W = t.W, Dp = t.D, top = 900;
+    table(g, W, Dp, top); b(g, -W / 2 + 60, 120, -Dp / 2 + 60, W / 2 - 60, 150, Dp / 2 - 60, mat(C.table), false);
+    b(g, -W * 0.45, top, -Dp / 2 + 40, W * 0.45, top + 4, Dp / 2 - 40, mat('#5A7A6A', { r: 0.9 }), false);     // mat
+    cyl(g, W * 0.38, top, Dp / 2 - 90, 20, 520, K.st);
+    const a1 = rot(g, W * 0.38, top + 520, Dp / 2 - 90, -2.3, 0, 0); b(a1, -12, -12, 0, 12, 12, 360, K.st, false);
+    const ring = mesh(new THREE.TorusGeometry(120, 26, 10, 40), K.arm); ring.rotation.x = Math.PI / 2; ring.position.set(W * 0.38 - 260, top + 470, Dp / 2 - 340); g.add(ring);
+    const lm = own('#FFFFFF', { a: 0.5, r: 0.1 }); lm.emissive = new THREE.Color('#E9F2F7'); lm.emissiveIntensity = 0.4;
+    const disc = mesh(CYL, lm, false); disc.scale.set(220, 8, 220); disc.position.copy(ring.position); g.add(disc);
+    monitor(g, -W * 0.25, top, Dp / 2 - 120, texCAD(), 0.2);
+    b(g, -60, top, -Dp * 0.15, 80, top + 50, 0, mat('#CBC2AF'), false); b(g, 120, top, -Dp * 0.2, 260, top + 18, -Dp * 0.12, K.st, false);
+  },
+  workbench: (g, t) => { const W = t.W, Dp = t.D, H = t.H;
+    table(g, W, Dp, H); b(g, -W / 2 + 40, 150, -Dp / 2 + 40, W / 2 - 40, 175, Dp / 2 - 40, mat(C.table), false);
+    b(g, W / 2 - 480, 175, -Dp / 2 + 40, W / 2 - 60, H - 40, Dp / 2 - 40, K.mg); for (let k = 0; k < 3; k++) b(g, W / 2 - 470, 230 + k * 200, -Dp / 2 + 36, W / 2 - 70, 236 + k * 200, -Dp / 2 + 40, K.dg, false);
+    b(g, -W / 2, H, Dp / 2 - 40, W / 2, H + 700, Dp / 2 - 20, K.lg); for (let k = 0; k < 5; k++) b(g, -W * 0.4 + k * W * 0.18, H + 300, Dp / 2 - 60, -W * 0.4 + k * W * 0.18 + 40, H + 520, Dp / 2 - 40, k % 2 ? K.red : K.dg, false);
+    b(g, -W * 0.3, H, -Dp * 0.2, -W * 0.05, H + 160, Dp * 0.15, K.box, false); },
+  packing_table: (g, t) => { const W = t.W, Dp = t.D, H = t.H;
+    table(g, W, Dp, H); b(g, -W / 2 + 40, 150, -Dp / 2 + 40, W / 2 - 40, 175, Dp / 2 - 40, mat(C.table), false);
+    for (let k = 0; k < 3; k++) b(g, -W / 2 + 80 + k * 260, 175, -Dp * 0.3, -W / 2 + 320 + k * 260, 175 + 30 * (3 - k), Dp * 0.3, K.box, false);     // flat boxes
+    b(g, -W * 0.3, H, -150, -W * 0.05, H + 220, 150, K.box); b(g, -W * 0.3, H + 100, -152, -W * 0.05, H + 140, 152, mat('#B49B74'), false);
+    const tp = mesh(new THREE.TorusGeometry(55, 20, 8, 24), K.mg); tp.position.set(W * 0.1, H + 75, 0); g.add(tp);
+    for (const s of [-1, 1]) b(g, W / 2 - 40, H, s * (Dp / 2 - 60) - 15, W / 2 - 10, H + 420, s * (Dp / 2 - 60) + 15, K.st, false);
+    cylU(g, W / 2 - 25, H + 380, 0, 70, 30, K.st); const roll = mesh(CYL, mat('#E9DFCC', { r: 0.9 })); roll.scale.set(140, Dp - 140, 140); roll.rotation.x = Math.PI / 2; roll.position.set(W / 2 - 25, H + 380, 0); g.add(roll); },
+  pallet: (g, t) => { const W = t.W, Dp = t.D, H = t.H;
+    for (let k = 0; k < 7; k++) { const w = -Dp / 2 + k * (Dp - 100) / 6; b(g, -W / 2, 120, w, W / 2, 145, w + 100, K.wood); }
+    for (const su of [-1, 0, 1]) for (const sw of [-1, 0, 1]) b(g, su * (W / 2 - 60) - 50, 0, sw * (Dp / 2 - 60) - 50, su * (W / 2 - 60) + 50, 120, sw * (Dp / 2 - 60) + 50, K.wood, false);
+    const bw = (W - 100) / 2, bd = (Dp - 100) / 2, bh = (H - 160) / 3;
+    for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) for (let k = 0; k < 3; k++) {
+      const u0 = -W / 2 + 50 + i * bw, w0 = -Dp / 2 + 50 + j * bd, v0 = 145 + k * bh;
+      b(g, u0 + 6, v0, w0 + 6, u0 + bw - 6, v0 + bh - 6, w0 + bd - 6, K.box, false); b(g, u0 + bw / 2 - 30, v0 + bh - 7, w0 + 6, u0 + bw / 2 + 30, v0 + bh - 4, w0 + bd - 6, mat('#B49B74'), false); }
+    b(g, -W / 2 + 40, 140, -Dp / 2 + 40, W / 2 - 40, H, Dp / 2 - 40, mat('#F2F5F7', { a: 0.22, r: 0.1 }), false); },
+  forklift: (g, t) => { const W = t.W, Dp = t.D, H = t.H, body = mat('#5F6670', { r: 0.5 });   // counterbalance forklift, forks toward -w
+    b(g, -W / 2, 200, -Dp * 0.3, W / 2, 850, Dp * 0.25, body); b(g, -W / 2, 200, Dp * 0.2, W / 2, 1100, Dp / 2, mat('#3A3F46', { r: 0.5 }));     // body, counterweight
+    for (const [w, r] of [[-Dp * 0.27, 300], [Dp * 0.33, 250]]) for (const s of [-1, 1]) wheelW(rot(g, s * (W / 2 - 110), 0, 0, Math.PI / 2), w, r, 0, r, 220);
+    b(g, -260, 850, Dp * 0.05, 260, 950, Dp * 0.22, K.seat); b(g, -260, 950, Dp * 0.18, 260, 1350, Dp * 0.24, K.seat);
+    const sw = mesh(new THREE.TorusGeometry(160, 18, 8, 24), K.bk); sw.rotation.x = -1.1; sw.position.set(0, 1250, -Dp * 0.2); g.add(sw);
+    for (const su of [-1, 1]) for (const w of [-Dp * 0.26, Dp * 0.25]) b(g, su * (W / 2 - 60) - 25, 850, w - 25, su * (W / 2 - 60) + 25, H, w + 25, K.bk, false);
+    b(g, -W / 2 + 30, H - 40, -Dp * 0.28, W / 2 - 30, H, Dp * 0.28, K.bk, false);
+    for (let k = 0; k < 4; k++) b(g, -W / 2 + 40, H - 45, -Dp * 0.2 + k * Dp * 0.12, W / 2 - 40, H - 10, -Dp * 0.2 + k * Dp * 0.12 + 40, K.st, false);
+    for (const s of [-1, 1]) b(g, s * W * 0.3 - 50, 120, -Dp * 0.36, s * W * 0.3 + 50, 2300, -Dp * 0.3, K.bk);                // mast
+    b(g, -W * 0.35, 1150, -Dp * 0.37, W * 0.35, 1220, -Dp * 0.35, K.bk); b(g, -W * 0.35, 2200, -Dp * 0.37, W * 0.35, 2260, -Dp * 0.35, K.bk);
+    b(g, -W * 0.36, 100, -Dp * 0.41, W * 0.36, 700, -Dp * 0.37, K.dg);                                                        // carriage
+    for (const s of [-1, 1]) b(g, s * 250 - 50, 60, -Dp / 2 - 600, s * 250 + 50, 110, -Dp * 0.41, K.st); },
+  truck: (g, t) => { const W = t.W, Dp = t.D, H = t.H;               // box truck, cab toward +u
+    b(g, -W / 2 + 200, 500, -Dp / 2 + 300, W / 2 - 200, 650, Dp / 2 - 300, K.bk);
+    b(g, -W / 2, 650, -Dp / 2, W * 0.24, H, Dp / 2, K.wh); b(g, -W / 2 - 10, 700, -Dp / 2 + 20, -W / 2, H - 40, Dp / 2 - 20, K.lg, false);
+    b(g, -W / 2 - 14, 700, -6, -W / 2 - 10, H - 40, 6, K.mg, false);
+    b(g, -W / 2, 640, -Dp / 2 - 10, W * 0.24, 700, Dp / 2 + 10, K.mg, false);
+    b(g, W * 0.26, 600, -Dp / 2 + 40, W / 2 - 60, H * 0.82, Dp / 2 - 40, K.wh);                                            // cab
+    b(g, W / 2 - 60, 600, -Dp / 2 + 40, W / 2, H * 0.5, Dp / 2 - 40, K.wh);
+    b(g, W / 2 - 40, H * 0.5, -Dp / 2 + 80, W / 2 - 20, H * 0.78, Dp / 2 - 80, K.win, false);                               // windshield
+    for (const s of [-1, 1]) b(g, W * 0.36, H * 0.52, s * (Dp / 2 - 40) - 6, W / 2 - 120, H * 0.76, s * (Dp / 2 - 40) + 6, K.win, false);
+    b(g, W / 2, 450, -Dp / 2 + 40, W / 2 + 60, 650, Dp / 2 - 40, K.bk); for (const s of [-1, 1]) b(g, W / 2, 750, s * (Dp / 2 - 250) - 120, W / 2 + 8, 850, s * (Dp / 2 - 250) + 120, mat('#E9ECEF', { r: 0.2 }), false);
+    for (const s of [-1, 1]) b(g, W * 0.42, H * 0.62, s * (Dp / 2 + 40) - 20, W * 0.44, H * 0.75, s * (Dp / 2 + 40) + 20, K.bk, false);
+    cylU(g, W * 0.12, 420, Dp / 2 - 200, 140, 700, K.st);
+    for (const u of [-W * 0.35, -W * 0.22, W * 0.38]) for (const s of [-1, 1]) wheelW(g, u, 450, s * (Dp / 2 - 160), 450, 260); },
+  server_rack: (g, t) => { const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;     // 42U rack, perforated door with servers behind
+    b(g, -W / 2, 0, fw + 20, W / 2, H, Dp / 2, K.bk); b(g, -W / 2 + 10, 0, fw, W / 2 - 10, 80, fw + 20, K.bk);
+    screen(g, 0, H / 2 + 20, fw - 1, W - 90, H - 200, texRack());
+    b(g, -W / 2, 80, fw - 8, -W / 2 + 40, H - 30, fw, K.bk, false); b(g, W / 2 - 40, 80, fw - 8, W / 2, H - 30, fw, K.bk, false);
+    b(g, -W / 2, H - 80, fw - 8, W / 2, H - 30, fw, K.bk, false); b(g, W / 2 - 70, H * 0.45, fw - 30, W / 2 - 55, H * 0.6, fw - 8, K.st, false);
+    for (let k = 0; k < 4; k++) cyl(g, -W / 4 + (k % 2) * W / 2, H, -Dp / 4 + Math.floor(k / 2) * Dp / 2, 70, 6, K.dg); },
+  desk_pc: makeDesk,
+  meeting_table: (g, t) => { const W = t.W, Dp = t.D, H = t.H;
+    b(g, -W / 2, H - 40, -Dp / 2, W / 2, H, Dp / 2, mat('#E9ECEF', { r: 0.4 })); for (const s of [-1, 1]) b(g, s * W * 0.32 - 60, 0, -Dp * 0.3, s * W * 0.32 + 60, H - 40, Dp * 0.3, K.mg);
+    for (let k = 0; k < 3; k++) for (const s of [-1, 1]) chair(g, -W / 3 + k * W / 3, s * (Dp / 2 + 330), s > 0 ? 0 : Math.PI);
+    b(g, -W * 0.05, H, -Dp * 0.25, W * 0.12, H + 12, -Dp * 0.05, K.dg, false); b(g, W * 0.2, H, Dp * 0.1, W * 0.3, H + 3, Dp * 0.3, K.wh, false); },
+  video_wall: (g, t) => { const W = t.W, Dp = t.D, H = t.H, v0 = 650;        // display on a floor stand showing the live cell status
+    for (const s of [-1, 1]) { b(g, s * W * 0.3 - 40, 0, -Dp / 2, s * W * 0.3 + 40, 40, Dp / 2, K.dg); b(g, s * W * 0.3 - 30, 40, -30, s * W * 0.3 + 30, v0 + 200, 30, K.st); }
+    b(g, -W / 2, v0, -50, W / 2, H, 30, K.bk);
+    WALL.tex = WALL.tex || canvasTex(1024, 576, () => { });
+    screen(g, 0, (v0 + H) / 2, -51, W - 50, H - v0 - 50, WALL.tex); },
+};
 const MAKE = {
-  sl600: (g, t) => makeSLA(g, t, 1), sl1600: (g, t) => makeSLA(g, t, 2), sl2300: (g, t) => makeSLA(g, t, 2),
+  sl600: makeSL600, sl1600: makeSL1600, sl2300: makeSL2300,
   washer: (g, t) => makeCabinet(g, t, 'wash'), uv_curer: (g, t) => makeCabinet(g, t, 'uv'),
-  fdm: (g, t) => { cabinetBase(g, t.W, t.D, t.H, '#E9EBEE'); b(g, -t.W * 0.35, t.H * 0.3, -t.D / 2 - 6, t.W * 0.35, t.H * 0.75, -t.D / 2, mat(C.glass, { r: 0.2 }), false); },
-  mbj: (g, t) => { cabinetBase(g, t.W, t.D, t.H, '#D9DCE0'); b(g, -t.W * 0.4, t.H * 0.35, -t.D / 2 - 6, t.W * 0.1, t.H * 0.7, -t.D / 2, mat(C.glass, { r: 0.2 }), false); },
-  cmm: (g, t) => { b(g, -t.W / 2, 0, -t.D / 2, t.W / 2, 700, t.D / 2, mat('#4A4F56', { r: 0.4 }));
-    for (const s of [-1, 1]) b(g, s * t.W * 0.42 - 50, 700, -t.D * 0.1, s * t.W * 0.42 + 50, t.H - 120, t.D * 0.1, mat(C.white2));
-    b(g, -t.W * 0.47, t.H - 160, -t.D * 0.12, t.W * 0.47, t.H, t.D * 0.12, mat(C.white2)); b(g, -40, 900, -40, 40, t.H - 160, 40, mat(C.steel, { m: 0.5 })); },
-  robot_cell: (g, t) => { b(g, -t.W / 2, 0, -t.D / 2, t.W / 2, 60, t.D / 2, mat('#C9CED4'));
-    for (const [u0, w0, u1, w1] of [[-1, -1, 1, -0.97], [-1, 0.97, 1, 1], [-1, -1, -0.97, 1], [0.97, -1, 1, 1]])
-      b(g, u0 * t.W / 2, 60, w0 * t.D / 2, u1 * t.W / 2, t.H, w1 * t.D / 2, mat('#FFFFFF', { a: 0.28 }), false);
-    cyl(g, 0, 60, 0, 180, 500, mat('#7A818A', { m: 0.4 })); b(g, -70, 560, -70, 70, 1200, 70, mat('#7A818A', { m: 0.4 }));
-    b(g, -60, 1150, -60, 420, 1270, 60, mat('#7A818A', { m: 0.4 })); },
-  cnc: (g, t) => { cabinetBase(g, t.W, t.D, t.H, '#DADDE1'); b(g, -t.W * 0.38, t.H * 0.3, -t.D / 2 - 6, t.W * 0.2, t.H * 0.75, -t.D / 2, mat(C.glass, { r: 0.2 }), false);
-    b(g, t.W * 0.26, t.H * 0.45, -t.D / 2 - 14, t.W * 0.44, t.H * 0.7, -t.D / 2, mat(C.dark), false); },
-  booth: (g, t) => { b(g, -t.W / 2, 0, t.D / 2 - 40, t.W / 2, t.H, t.D / 2, mat(C.white2)); b(g, -t.W / 2, 0, -t.D / 2, -t.W / 2 + 40, t.H, t.D / 2, mat(C.white2));
-    b(g, t.W / 2 - 40, 0, -t.D / 2, t.W / 2, t.H, t.D / 2, mat(C.white2)); b(g, -t.W / 2, t.H - 60, -t.D / 2, t.W / 2, t.H, t.D / 2, mat(C.white2)); table(g, t.W - 100, t.D - 100, 850); },
-  inspect_station: (g, t) => { table(g, t.W, t.D, 900); b(g, -250, 900, t.D / 2 - 120, 250, 1250, t.D / 2 - 90, mat(C.dark), false); b(g, -30, 900, t.D / 2 - 100, 30, 960, t.D / 2 - 60, mat(C.dark)); },
-  workbench: (g, t) => table(g, t.W, t.D, t.H), packing_table: (g, t) => { table(g, t.W, t.D, t.H); b(g, -t.W * 0.3, t.H, -150, -t.W * 0.05, t.H + 220, 150, mat(C.card)); },
   shelf: (g, t) => { for (const su of [-1, 1]) b(g, su * t.W / 2 - 25, 0, -t.D / 2, su * t.W / 2 + 25, t.H, t.D / 2, mat(C.steel, { m: 0.5 }));
     for (let k = 0; k < 4; k++) { const v = 150 + k * (t.H - 200) / 3; b(g, -t.W / 2, v, -t.D / 2, t.W / 2, v + 30, t.D / 2, mat('#AEB4BB'));
       if (k < 3) for (let q = 0; q < 3; q++) b(g, -t.W / 2 + 80 + q * t.W / 3, v + 30, -t.D / 2 + 60, -t.W / 2 + q * t.W / 3 + t.W / 3 - 40, v + 30 + 260, t.D / 2 - 60, mat(C.card)); } },
-  pallet: (g, t) => { b(g, -t.W / 2, 0, -t.D / 2, t.W / 2, 140, t.D / 2, mat(C.wood)); b(g, -t.W / 2 + 40, 140, -t.D / 2 + 40, t.W / 2 - 40, t.H, t.D / 2 - 40, mat(C.card)); },
-  forklift: (g, t) => { b(g, -t.W / 2, 150, -t.D * 0.25, t.W / 2, 1100, t.D / 2, mat('#8A929C', { r: 0.5 })); b(g, -t.W / 2 + 60, 1100, -t.D * 0.05, t.W / 2 - 60, t.H, t.D * 0.4, mat(C.dark, { a: 0.5 }));
-    b(g, -t.W * 0.35, 0, -t.D / 2, t.W * 0.35, 1800, -t.D * 0.25 - 40, mat(C.dark)); for (const s of [-1, 1]) b(g, s * 250 - 50, 0, -t.D / 2 - 600, s * 250 + 50, 60, -t.D / 2, mat(C.dark)); },
-  truck: (g, t) => { b(g, -t.W / 2, 450, -t.D / 2, t.W * 0.28, t.H, t.D / 2, mat('#F7F8F9', { r: 0.5 })); b(g, t.W * 0.3, 450, -t.D / 2 + 50, t.W / 2, t.H * 0.75, t.D / 2 - 50, mat('#8A929C'));
-    b(g, t.W * 0.42, t.H * 0.45, -t.D / 2 + 40, t.W / 2 + 5, t.H * 0.7, t.D / 2 - 40, mat(C.glass), false);
-    for (const u of [-t.W * 0.35, -t.W * 0.1, t.W * 0.38]) for (const s of [-1, 1]) cyl(g, u, 450, s * (t.D / 2 - 120), 450, 240, mat(C.dark), 'w'); },
-  server_rack: (g, t) => { b(g, -t.W / 2, 0, -t.D / 2, t.W / 2, t.H, t.D / 2, mat(C.dark, { r: 0.4 })); b(g, -t.W / 2 + 40, 200, -t.D / 2 - 4, t.W / 2 - 40, t.H - 100, -t.D / 2, mat('#454B53'), false); },
-  desk_pc: (g, t) => { table(g, t.W, t.D, 740); for (const s of [-1, 1]) b(g, s * 280 - 250, 780, t.D / 2 - 150, s * 280 + 250, 1150, t.D / 2 - 120, mat(C.dark), false); b(g, -250, 0, -t.D / 2 - 450, 250, 480, -t.D / 2 - 50, mat('#5F6670')); },
-  meeting_table: (g, t) => { table(g, t.W, t.D, t.H); for (let k = 0; k < 3; k++) for (const s of [-1, 1]) b(g, -t.W / 3 + k * t.W / 3 - 220, 0, s * (t.D / 2 + 350) - 220, -t.W / 3 + k * t.W / 3 + 220, 470, s * (t.D / 2 + 350) + 220, mat('#5F6670')); },
-  video_wall: (g, t) => { b(g, -t.W / 2, 600, -t.D / 2, t.W / 2, t.H, t.D / 2, mat(C.dark, { r: 0.3 })); b(g, -60, 0, -60, 60, 600, 60, mat(C.steel)); },
   glass_wall: (g, t) => { b(g, -t.W / 2, 0, -t.D / 2, t.W / 2, t.H, t.D / 2, mat('#DDEBF0', { a: 0.3, r: 0.1 }), false); b(g, -t.W / 2, t.H - 40, -t.D / 2 - 10, t.W / 2, t.H, t.D / 2 + 10, mat(C.steel)); },
+  ...MAKE_EXTRA,
 };
-const GHOST = mat('#AEB4BB', { a: 0.28 });
+// [v0.8.2] machines outside the simulated cell are drawn solid like the real factory, switched off
+// (status light dark, no roof name plate, tooltip 'Not in model').
+const VPP_TYPES = new Set(['sl600', 'sl1600', 'sl2300', 'washer', 'uv_curer']);
 const SIM = [];        // {unit, g, label, t, e}
 const pick = [];       // meshes with userData.tip
 const EQ_UNITS = new Set();
@@ -620,10 +958,10 @@ function namePlate(g, t, name, sub) {
 if (E) E.items.forEach(e => {
   const t = E.types[e.type], make = MAKE[e.type];
   if (!t || !make) return;
-  const decor = t.decor && e.unit < 0, ghost = !decor && e.unit < 0;
+  const decor = t.decor && e.unit < 0, off = !decor && e.unit < 0;
   const g = stateParts(new THREE.Group());
-  make(g, t);
-  if (ghost) g.traverse(o => { if (o.isMesh) { o.material = GHOST; o.castShadow = false; } });
+  make(g, t, e);
+  if (off) for (const m of g.userData.leds.concat(g.userData.lamps)) { m.color.set('#9AA1AA'); m.emissiveIntensity = 0; }
   g.scale.setScalar(MM); g.position.set(e.x, 0, e.z); g.rotation.y = -(e.rot || 0);
   world.add(g);
   const dims = `Size ${t.W.toLocaleString()} × ${t.D.toLocaleString()} × ${t.H.toLocaleString()} mm${t.estimated ? ' (estimated)' : ''}`;
@@ -635,8 +973,9 @@ if (E) E.items.forEach(e => {
     namePlate(g, t, e.simUnit, t.short);
     tipFn = () => { const s = stOf(e.unit), job = (cur.fa.j || [])[e.unit] || '';
       return `<b>${e.simUnit}</b> = ${e.id} · ${t.name}<br>${s.key} (${s.label})` + (job ? `<br>Job: ${job}` : '') + `<br>${dims}` + (e.auto ? '<br>(auto-linked: not set in layout.json)' : ''); };
-  } else if (ghost) {
-    tipFn = () => `<b>${e.id}</b> · ${t.name}<br>Not in model (no simulated unit linked)` + (e.missing ? `<br>layout.json sim_unit '${e.missing}' does not exist in this run` : '') + `<br>${dims}`;
+  } else if (off) {
+    tipFn = () => `<b>${e.id}</b> · ${t.name}<br>` + (VPP_TYPES.has(e.type) ? 'Not in model: the simulation covers one resin cell (machines with a roof name plate)'
+      : 'Not in model: other process line, layout only') + (e.missing ? `<br>layout.json sim_unit '${e.missing}' does not exist in this run` : '') + `<br>${dims}`;
   } else tipFn = () => `<b>${t.name}</b> (${e.id})<br>Facility · not simulated (layout only)`;
   const hit = mesh(BOX, new THREE.MeshBasicMaterial({ visible: false }), false);
   hit.scale.set(t.W * MM, t.H * MM, t.D * MM); hit.position.set(e.x, t.H * MM / 2, e.z); hit.rotation.y = -(e.rot || 0);
@@ -645,9 +984,9 @@ if (E) E.items.forEach(e => {
 // simulated units without a model in layout.json: simple cabinet at the room position
 D.machines.forEach((m, i) => {
   if (EQ_UNITS.has(i)) return;
-  const t = m.kind === 'printer' ? { W: 1900, D: 1750, H: 2600, short: 'printer', name: 'printer' } : { W: 2000, D: 2000, H: 1800, short: m.kind, name: m.kind };
+  const t = m.kind === 'printer' ? { W: 1250, D: 1335, H: 2000, short: 'printer', name: 'printer' } : { W: 2000, D: 2000, H: 1800, short: m.kind, name: m.kind };
   const g = stateParts(new THREE.Group());
-  if (m.kind === 'printer') makeSLA(g, t, 1); else makeCabinet(g, t, m.kind === 'uv' ? 'uv' : 'wash');
+  if (m.kind === 'printer') makeSL600(g, t); else makeCabinet(g, t, m.kind === 'uv' ? 'uv' : 'wash');
   g.scale.setScalar(MM); g.position.set(m.x, 0, m.y); world.add(g);
   const L = label('m', '', m.x, t.H * MM + 0.28, m.y);
   SIM.push({ unit: i, g, L, t, e: { x: m.x, z: m.y }, name: m.id, short: t.short });
@@ -829,6 +1168,7 @@ function update(ts) {
     document.getElementById('hudT').textContent = fa.l;
     document.getElementById('hudK').textContent = `WIP ${fa.k[0]} · completed ${fa.k[1]} · late (open) ${fa.k[2]}`;
     document.getElementById('now').textContent = `${fa.l}  (${i + 1}/${N})`;
+    drawWall(fa);
     if (document.activeElement !== slider) slider.value = i;
     lastFrame = i;
   }

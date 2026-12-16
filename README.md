@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.8.1** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.8.2** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -28,7 +28,7 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 `sensitivity` (추정값 ±30% · 충전률), `stability` (워밍업), `validity` (공개 자료 대조).
 메모리가 부족하면 `--jobs 2`. 결과는 `outputs/` (git 에 올리지 않음).
 
-## MES 콘솔 (v0.8.1)
+## MES 콘솔
 
 `dashboard/mes_app.py`. 맨 위에 실행 조건 · 종료 시각, 메뉴 Status · Orders · Schedule · Equipment · KPIs · Run · Plates.
 
@@ -39,6 +39,11 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 - **부품 모양**: 부품 종류 6종을 주문 크기에 맞춘 간단한 모양으로 그린다(CAD 파일 없음). 판 위 배치는 모델의 배치 계산과 같고,
   3D 공장 프린터 창 안에서는 출력 중인 판이 레진 속에서 쌓이고, 세척기 · UV 경화기 창 안에는 처리 중인 판의 부품이 보인다.
   모양은 설명용 근사이고 크기 · 배치 · 층 수만 모델 값이다 (화면에도 표시).
+- **설비 모형**: SL-600 은 공식 외형 치수와 `dashboard/assets/photos` 공개 사진 비율로 만들었다(윗면 둥근 띠, 검은 앞판과 출력실 창,
+  조작 버튼 · 비상정지, 세로 표시등 = 상태, 옆 점검문, 모니터 · 키보드 받침). SL-1600 · 2300 은 사진 비율 + 추정 치수.
+  세척기 · UV 경화기는 공개 자료가 없어 기본 모형이다. 시뮬레이션은 레진 출력 셀 1개(지붕 이름판이 있는 P1 · P2 · WASH1 · UV1)만 하고,
+  나머지 장비는 모두 실물 모형에 표시등을 끈 상태로 보여 준다(FDM · MBJ · CNC · 로봇 셀 · 측정기 · 부스 · 서버 랙 · 책상 등, 모양은
+  장비 종류의 일반적인 형태, 크기는 `layout.json`). 3D 디자인실 큰 화면에는 재생 시각의 셀 현황이 나온다.
 - **3D 조작**: 드래그 = 이동, 오른쪽 드래그 = 회전, 휠 = 커서 쪽 확대, 두 번 클릭 = 설비 앞으로, 방 버튼 · Tour · Labels / Walls / Flow.
   판 · 부품 3D(Plates 창 · 주문 상세)는 물체를 돌려 보는 화면이라 드래그 = 회전, 오른쪽 드래그 = 이동.
 - 색: 정상은 회색, 이상만 색(고장 빨강 · 작업자 필요 주황 · 점검 파랑). 글꼴 Inter(OFL)와 three.js(MIT)는 `dashboard/assets` 에 넣어 인터넷 없이 동작.

@@ -51,3 +51,28 @@ def test_gl_page_text_is_english():
     code = re.sub(r"(?m)(^|[^:])//.*$", r"\1", code)
     left = [ln.strip() for ln in code.split("\n") if HANGUL.search(ln)]
     assert not left, left[:5]
+
+
+def test_sla_models_follow_photos():
+    """[v0.8.2] SL-600 · 1600 · 2300 은 전용 모형, SL-600 에 출력실 창(판이 보임) · 상태 표시등 · 조작 칸 · 모니터 팔."""
+    from dashboard import replay3d_gl
+    page = replay3d_gl._TEMPLATE
+    for key in ("sl600: makeSL600", "sl1600: makeSL1600", "sl2300: makeSL2300", "function makeSL600(g, t)",
+                "g.userData.chambers = [{", "g.userData.leds.push(bar)", "operator station", "service door"):
+        assert key in page, key
+    assert "makeSLA(" not in page
+
+
+def test_factory_equipment_models_solid():
+    """[v0.8.2] 공장 장비 전부 실물 모형 (반투명 없음), 모델 밖 장비는 꺼진 상태, 화면에 CAD · MES · 실시간 셀 현황."""
+    import json
+    from dashboard import replay3d_gl
+    page = replay3d_gl._TEMPLATE
+    types = json.load(open("dashboard/layout.json", encoding="utf-8"))["equipment_types"]
+    for k in types:
+        assert f" {k}: " in page, k
+    for key in ("const MAKE_EXTRA = {", "...MAKE_EXTRA", "off = !decor && e.unit < 0;", "make(g, t, e);",
+                "function drawWall(fa)", "drawWall(fa);", "texCAD()", "texMES()", "texRack()", "function chair(",
+                "Not in model: other process line, layout only"):
+        assert key in page, key
+    assert "GHOST" not in page

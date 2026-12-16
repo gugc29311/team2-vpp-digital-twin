@@ -290,7 +290,7 @@ def page_status():
             "- **Due soon / Events**: open orders with the nearest due date, and the event log.\n"
             "- **Bottom bar**: state of every machine, play / pause, day jump, speed and the timeline.\n"
             "- **3D / Plan**: grey = normal, colour only for what needs action. Drag = move, right-drag (or Shift+drag) = rotate / tilt, "
-            "wheel = zoom to the cursor, hover = details, double-click a machine = fly close. See-through machines are not in the model. Room buttons at the "
+            "wheel = zoom to the cursor, hover = details, double-click a machine = fly close. Only machines with a roof name plate are simulated: all other machines are shown switched off. The big screen in the 3D design room shows the live cell status. Room buttons at the "
             "bottom fly to a room, **Tour** visits the rooms in process order, **Labels / Walls / Flow** switch name "
             "tags, room walls and the order route on or off. Plan: wheel = zoom, drag = move, double-click = fit.\n"
             "- **Orders / Schedule / Equipment** (buttons over the 3D view) open a window that follows the replay "

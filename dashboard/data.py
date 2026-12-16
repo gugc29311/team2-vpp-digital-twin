@@ -116,17 +116,24 @@ def worker_overrides(workers):
     return out
 
 
-def build_config(scenario, weeks, seed, rule, limits=None, workers=None):
+def build_config(scenario, weeks, seed, rule, limits=None, workers=None, warmup_weeks=0):
     """
     시나리오(또는 프리셋) · 기간(주) · 시드 · 프린터 순서 규칙 (· 큐 상한 · 작업자 설정) -> SimConfig.
-    N주 실행은 워밍업 0. workers = workers_key 형식 튜플 (None = parameters.py 값 그대로).
+    workers = workers_key 형식 튜플 (None = parameters.py 값 그대로).
+    warmup_weeks: 앞에 돌릴 워밍업 주 (KPI 에서 제외). 원래 대시보드(app.py)는 0 = 빈 공장에서 시작,
+    MES 콘솔은 [v0.8.3] parameters.py 의 WARMUP_TIME (5주) — 이미 돌고 있는 공장을 보여 줌.
     """
     base = SimConfig.from_parameters()
+    warm = int(warmup_weeks) * 168
     overrides = {"ORDER_SOURCE": "random", "RANDOM_SEED": int(seed), "DEFAULT_SCHEDULING_RULE": rule,
-                 "WARMUP_TIME": 0, "SIMULATION_TIME": int(weeks) * 168}
+                 "WARMUP_TIME": warm, "SIMULATION_TIME": warm + int(weeks) * 168}
     if limits is not None:
         overrides.update(dict(zip(LIMIT_KEYS, limits)))
     if workers is not None:
+        # [v0.8.3] 작업자 칸을 건드리지 않았으면(= parameters.py 값) 프리셋의 작업자 설정을 씀. 예전에는 기본값이 프리셋을 덮어써서
+        #   원래 대시보드에서 Cross Help 가 그냥 Normal 로 돌았다
+        if scenario in PRESETS and workers == default_workers():
+            workers = workers_key(apply_preset(SimConfig.from_parameters(), scenario))
         overrides.update(worker_overrides(workers))
     if scenario in PRESETS:
         base = apply_preset(base, scenario)
@@ -261,11 +268,12 @@ def _unit_process(name):
     return None, None
 
 
-def replay_times_all(step_min, end_time):
-    """시뮬레이션 전체 구간 [0, 종료] 를 step_min 분 간격으로 (날짜 구분 없이 연속). t=0 = Day 1 09:00."""
+def replay_times_all(step_min, end_time, start=0.0):
+    """구간 [start, 종료] 를 step_min 분 간격으로 (날짜 구분 없이 연속). t=0 = Day 1 09:00.
+    start = 워밍업 끝 (MES 콘솔 v0.8.3, 워밍업 구간은 재생하지 않음)."""
     step = step_min / 60.0
-    n = int(end_time / step + 1e-9)
-    return [round(i * step, 6) for i in range(n + 1)]
+    n = int((end_time - start) / step + 1e-9)
+    return [round(start + i * step, 6) for i in range(n + 1)]
 
 
 def replay_times_window(start_h, dur_h, step_min, end_time):
@@ -298,21 +306,75 @@ def unit_jobs(res):
     return jobs
 
 
+def _jobs_between(segs, t0, t1):
+    """(t0, t1] 안에서 시작하고 끝난 작업 수."""
+    return sum(1 for s, e, _ in segs if t0 < s and e <= t1) if t1 > t0 else 0
+
+
 def _job_at(segs, t):
     k = bisect_right([g[0] for g in segs], t) - 1
     return segs[k][2] if k >= 0 and t < segs[k][1] else ""
 
 
+def _room_of(loc):
+    """'Wash Room:door' -> 'Wash Room' (ROOM_LAYOUT 에 없으면 Corridor)."""
+    room = (loc or "Corridor").split(":")[0]
+    return room if room in ROOM_LAYOUT else "Corridor"
+
+
+def _mover_track(tasks, home, times):
+    """
+    [v0.8.3] 작업자 · AMR 의 시각별 위치 (모델의 작업 · 이동 기록 그대로).
+    tasks = [(시작, 끝, 출발, 도착)] (시각 순) -> times 마다 (방, 이동 [시작, 끝, 출발 방, 도착 방] 또는 None).
+    작업 중이 아니면 마지막 작업의 도착 위치 (예전에는 쉬는 사람을 늘 소속 방에 그림). 이동은 그 프레임 ~ 다음 프레임 사이에
+    실제로 걸은 구간 (3D 가 그 구간에만 걷게 함 — 예전에는 프레임 간격 전체에 걸쳐 걸었다).
+    """
+    out, k, here = [], 0, home
+    n = len(tasks)
+    for i, t in enumerate(times):
+        t_next = times[i + 1] if i + 1 < len(times) else t
+        while k < n and tasks[k][0] <= t + 1e-9 and (tasks[k][1] is not None and tasks[k][1] <= t + 1e-9):
+            here = tasks[k][3]
+            k += 1
+        room, mv = _room_of(here), None
+        if k < n and tasks[k][0] <= t + 1e-9:                 # 지금 하는 작업
+            s, e, a, b = tasks[k]
+            # [v0.8.3] 이동 중이면 아직 도착 전 = 출발 방 (예전에는 도착 방에 먼저 그림). 걷기는 끝나는 프레임 간격에 그림
+            room = _room_of(a)
+            if a != b and e is not None and e <= t_next + 1e-9:
+                mv = [t, e, _room_of(a), _room_of(b)]
+        else:                                                  # 다음 프레임 전에 시작하는 이동
+            j = k
+            while j < n and tasks[j][0] <= t_next + 1e-9:
+                s, e, a, b = tasks[j]
+                if a != b and e is not None and _room_of(a) != _room_of(b):
+                    mv = [s, e, _room_of(a), _room_of(b)]
+                    break
+                j += 1
+        out.append((room, mv))
+    return out
+
+
 def replay_states(res, times):
-    """시각별 2D 화면용 상태 (state_at 을 방 단위로 묶음). 이벤트 로그 필요 (run 은 keep_events=True)."""
+    """시각별 2D 화면용 상태 (state_at 을 방 단위로 묶음). 이벤트 로그 필요 (run 은 keep_events=True).
+    [v0.8.3] 작업자 위치 = 모델 기록(마지막 작업 · 이동 위치), AMR 위치 · 작업 추가 ('amrs')."""
     jobs = unit_jobs(res)
+    done_t = sorted(o.completed_time for o in res.orders if o.completed_time is not None)
+    n_before = bisect_right(done_t, measure_start(res))
+    wt = worker_tasks(res)
+    homes = {w: res.worker_home.get(w) or _home_room(res, role) for role, ids in res.workers.items() for w in ids}
+    w_track = {w: _mover_track([(s, e, a, b) for w2, s, e, _, _, a, b, _ in wt if w2 == w], homes[w], times)
+               for w in homes}
+    at = amr_tasks(res) if res.cfg.TRANSPORT_MODE == "amr" else []
+    amr_ids = sorted({r[0] for r in at}, key=lambda x: (len(x), x))
+    if res.cfg.TRANSPORT_MODE == "amr":
+        amr_ids = [f"AMR{i + 1}" for i in range(int(res.cfg.AMR_COUNT))]
+    a_track = {a: _mover_track([(s, e, x, y) for a2, s, e, _, _, x, y, _, _ in at if a2 == a],
+                               res.cfg.AMR_HOME + ":door", times) for a in amr_ids}
+    a_jobs = {a: [(s, e, f"{task.replace('_', ' ').title()} {ent}") for a2, s, e, task, ent, *_ in at if a2 == a]
+              for a in amr_ids}
     loc = res.cfg.LOCATIONS
     role_of = {w: role for role, ids in res.workers.items() for w in ids}
-    # 작업자 작업 문자열("LOADING B00001-W3") -> 방. 같은 작업 이름이 세척·UV 에 다 있어 대상 ID 까지 키로 씀
-    task_room = {}
-    for e in res.log.events:
-        if e.resource in role_of and e.event.endswith("_START"):
-            task_room[f"{e.event.rsplit('_', 1)[0]} {e.entity_id}"] = loc.get(e.process, "Corridor")
     out = []
     for t in times:
         st = state_at(res, t)
@@ -340,16 +402,27 @@ def replay_states(res, times):
             r["by_process"][key] = r["by_process"].get(key, 0) + 1
             r["ids"].append(oid)
         workers = {}
+        k_t = len(out)
         for w, task in st["workers"].items():
-            home = res.worker_home.get(w) or _home_room(res, role_of[w])    # 시작 위치 (사람별 설정 반영)
-            workers[w] = {"room": task_room.get(task, home) if task else home, "task": task}
+            room, mv = w_track[w][k_t] if w in w_track else (homes.get(w, "Corridor"), None)
+            workers[w] = {"room": room, "task": task, "mv": mv}
+        amrs = {}
+        for a in amr_ids:
+            room, mv = a_track[a][k_t]
+            job = next((j for s, e, j in a_jobs[a] if s <= t + 1e-9 and (e is None or t < e)), None)
+            amrs[a] = {"room": room, "task": job, "mv": mv, "door": True}
         out.append({
-            "t": t, "label": en_time(st["label"]), "wip": st["wip"], "completed": st["completed"],
+            "t": t, "label": en_time(st["label"]), "wip": st["wip"],
+            # [v0.8.3] 완료 = 측정 시작(워밍업 끝) 뒤 출하 (Status · KPIs 와 같음. 워밍업이 없으면 예전과 같음)
+            "completed": bisect_right(done_t, t + 1e-9) - n_before,
             "late": len(st["late_orders"]), "resin_L": st["resin_L"],
             "machines": {u: {"state": s, "room": loc.get(_unit_process(u)[0], "Corridor")}
                          for u, s in st["machines"].items()},
-            "workers": workers, "queues": st["queues"], "rooms": rooms, "virtual": virtual,
+            "workers": workers, "amrs": amrs, "queues": st["queues"], "rooms": rooms, "virtual": virtual,
             "jobs": {u: j for u, j in ((u, _job_at(g, t)) for u, g in jobs.items()) if j},   # 설비 -> 지금 작업
+            # [v0.8.3] 앞 프레임 ~ 이 프레임 사이에 시작하고 끝난 작업 수 (세척 · UV 로드는 ~10분이라 30–60분 간격 프레임에
+            #   상태로 안 잡힘 — 이름표에 'N done since last frame' 으로 보여 줌)
+            "done": {u: n for u, n in ((u, _jobs_between(g, times[k_t - 1] if k_t else t, t)) for u, g in jobs.items()) if n},
         })
     return out
 
@@ -440,10 +513,13 @@ def replay_tracks(res, t0, t1):
 
 
 def amr_frame(res):
-    """AMR 별 운반 횟수 · 빈 차 이동 · 운행 시간 (개발자용)."""
+    """AMR 별 운반 횟수 · 빈 차 이동 · 운행 시간 (개발자용).
+    [v0.8.3] 다른 KPI 처럼 측정 구간(워밍업 뒤)만: 측정 시작 뒤에 시작한 이동, 비율 분모 = 측정 구간 달력시간
+    (예전에는 0 시부터 세어 장비 벽 바쁨 % 와 달랐다: 0.14% vs 0.2%)."""
+    t0 = measure_start(res)
     rows = {}
     for amr, s, e, task, ent, a, b, n, xfer in amr_tasks(res):
-        if e is None:
+        if e is None or s < t0:
             continue
         r = rows.setdefault(amr, {"AMR": amr, "Trips": 0, "Parts carried": 0, "Empty moves": 0, "Driving time (h)": 0.0})
         if task == "AMR_MOVE":
@@ -453,7 +529,7 @@ def amr_frame(res):
             r["Parts carried"] += n
         r["Driving time (h)"] += e - s
     for r in rows.values():
-        r["Driving share (calendar)"] = r["Driving time (h)"] / res.end_time if res.end_time else float("nan")
+        r["Driving share (calendar)"] = r["Driving time (h)"] / (res.end_time - t0) if res.end_time > t0 else float("nan")
     return pd.DataFrame(sorted(rows.values(), key=lambda r: r["AMR"]))
 
 

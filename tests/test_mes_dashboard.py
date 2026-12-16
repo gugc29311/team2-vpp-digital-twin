@@ -21,8 +21,10 @@ def res():
 
 
 def test_default_run_equals_original_dashboard_run(res):
-    """덮어쓰기가 없으면 기존 대시보드(data.run)와 같은 결과."""
-    base = data.run("Normal", 1, 42, "FCFS")
+    """덮어쓰기가 없으면 기존 대시보드 설정(data.build_config) + 워밍업 WARMUP_WEEKS 와 같은 결과 [v0.8.3 워밍업]."""
+    from src.model.simulation import VPPSimulation
+    base = VPPSimulation(data.build_config("Normal", 1, 42, "FCFS", warmup_weeks=M.WARMUP_WEEKS), keep_events=True).run()
+    assert res.cfg.WARMUP_TIME == M.WARMUP_WEEKS * 168 > 0 and res.end_time == res.cfg.WARMUP_TIME + 168
     assert len(base.orders) == len(res.orders) and len(base.batches) == len(res.batches)
     assert [o.completed_time for o in base.orders] == [o.completed_time for o in res.orders]
 
@@ -160,13 +162,18 @@ def test_catalog_fit_table_marks_too_big():
 
 
 def test_console_kpi_urgent_counts(res):
-    """[v0.8.0] kpi[6] 긴급 납기 준수율(완료분), kpi[7] 지연 중 긴급 — 주문 목록에서 직접 센 값과 같음."""
-    times = data.replay_times_all(120, res.end_time)
+    """[v0.8.0] kpi[6] 긴급 납기 준수율, kpi[7] 지연 중 긴급 — 주문 목록에서 직접 센 값과 같음.
+    [v0.8.3] 납기 준수율은 kpi.py 정의: 측정 구간(워밍업 뒤) 접수분, 끝나지 않았는데 납기가 지난 주문 = 지연."""
+    times = data.replay_times_all(120, res.end_time, start=res.cfg.WARMUP_TIME)
+    t0 = res.cfg.WARMUP_TIME
     for t, fr in zip(times, M.console_frames(res, times)):
         k = fr["kpi"]
         assert len(k) == 8
-        fin = [o for o in res.orders if o.is_urgent and o.completed_time is not None and o.completed_time <= t + 1e-9]
-        exp = (sum(o.completed_time <= o.due_date + 1e-9 for o in fin) / len(fin)) if fin else None
+        arr = [o for o in res.orders if o.is_urgent and t0 <= o.arrival_time <= t + 1e-9]
+        fin = [o for o in arr if o.completed_time is not None and o.completed_time <= t + 1e-9]
+        late = [o for o in arr if o not in fin and o.due_date < t - 1e-9]
+        n = len(fin) + len(late)
+        exp = (sum(o.completed_time <= o.due_date + 1e-9 for o in fin) / n) if n else None
         assert k[6] == exp
         late_u = sum(o.is_urgent and o.arrival_time <= t + 1e-9 and o.due_date < t - 1e-9
                      and (o.completed_time is None or o.completed_time > t + 1e-9) for o in res.orders)
@@ -231,7 +238,8 @@ def test_console_windows_and_3d_tools():
 
 
 def test_plates_payload_matches_batches():
-    """[v0.8.1] Plates 창 데이터: 확정된 판마다 1개, 부품은 판 안에 겹침 없이, 층 수 = (서포트 + 최고 높이) / 층 두께."""
+    """[v0.8.1] Plates 창 데이터: 확정된 판마다 1개, 부품은 판 안에 겹침 없이.
+    [v0.8.3] 층 수 = 모델과 같은 최고 높이 / 층 두께 (화면용 서포트는 넣지 않음), 층 출력 시작 = 셋업 끝."""
     import math
     from dashboard import mes_data as M
     res = M.run_ext("Stress", 3, 42, "FCFS")
@@ -242,7 +250,9 @@ def test_plates_payload_matches_batches():
     assert side == math.sqrt(res.cfg.BUILD_PLATE_AREA_MM2) and layer == res.cfg.LAYER_THICKNESS_MM
     for p, b in zip(v["plates"], closed):
         assert p[1] == b.material and p[2] == getattr(b, "printer", None) and len(p[9]) == len(b.parts)
-        assert p[7] == max(q[6] for q in p[9]) and p[6] == math.ceil((p[7] + sup) / layer - 1e-9)
+        assert p[7] == max(q[6] for q in p[9]) and p[6] == math.ceil(round(b.max_height / layer, 9))
+        if b.print_start is not None:
+            assert b.print_start <= p[10] <= b.print_start + b.setup_time + 1e-3 or not res.cfg.PRINTER_UNATTENDED
         boxes = [(q[2], q[3], q[2] + q[4], q[3] + q[5]) for q in p[9]]
         for x0, y0, x1, y1 in boxes:                       # 모델이 확인한 배치라 모두 판 안
             assert x0 is not None and 0 <= x0 and 0 <= y0 and x1 <= side + 1e-6 and y1 <= side + 1e-6

@@ -154,6 +154,7 @@ class VPPSimulation:
             until = cfg.SIMULATION_TIME
         env.run(until=until)
         for u in self.res.all_units:                  # 진행 중인 상태 구간을 종료 시각에서 닫음
+            self._settle_setup(u, env.now)            # [v0.8.3] 출력 중에 끝나면 Setup -> Running 경계부터 넣음
             self._close_phase(u, env.now)
         caps = {name: self.res.capacity_of(name) for name, _ in FactoryResources.TRACKED}
         return SimulationResult(cfg, self.orders, self.batches, self.log, env.now, self.cal, caps,
@@ -217,13 +218,26 @@ class VPPSimulation:
         log 면 이벤트 로그에 전환 이벤트 (기본 이름 <STATE>_START). 기록만 할 뿐 동작·난수에 영향 없음.
         """
         t = self.env.now if t is None else t
+        self._settle_setup(unit, t)
         if state == unit.state:
             return
         self._close_phase(unit, t)
         unit.state, unit.state_since = state, t
+        unit.run_at = None
         if log:
             self._log(t, "MACHINE", unit.name, event or f"{state.upper()}_START", unit.name, detail,
                       process=self._UNIT_PROCESS[unit.kind])
+
+    def _settle_setup(self, unit, t):
+        """
+        [v0.8.3] 프린터 Setup -> Running 경계(run_at)가 t 보다 앞이면 그 경계를 먼저 구간 기록에 넣음.
+        예전에는 경계를 출력이 끝난 뒤에야 기록해서, 출력 중에 실행이 끝나면 남은 출력 시간 전체가 Setup 으로 남았다.
+        기록만 바꾸고 동작 · 난수 · 이벤트 순서는 그대로.
+        """
+        run_at = getattr(unit, "run_at", None)
+        if unit.state == "Setup" and run_at is not None and run_at < t - 1e-12:
+            self._close_phase(unit, run_at)
+            unit.state, unit.state_since, unit.run_at = "Running", run_at, None
 
     def _pauses_off_hours(self, unit):
         """근무시간 외에 멈추는 처리인지 (세척·UV, 무인운전이 아닌 프린터)."""
@@ -794,6 +808,7 @@ class VPPSimulation:
         run_at = self.cal.add_work_hours(env.now, b.setup_time) if attended else env.now + b.setup_time
         if b.setup_time > 0:
             self._phase(unit, "Setup", b.batch_id)
+            unit.run_at = run_at                          # [v0.8.3] 경계 시각 (_settle_setup)
             if self.log.active:
                 env.process(self._log_later(run_at - env.now, unit, "RUNNING_START", b.batch_id))
         else:

@@ -10,6 +10,7 @@ VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 �
   Orders    : 주문 목록 (부품 종류·크기·상태·납기 필터) + 주문 1건 공정 진행 · 단계별 작업/대기/이동 시간 · 이벤트
   Schedule  : 프린터별 플레이트(배치) 간트 + 고장/PM 구간, 플레이트 표
   Equipment : 설비 카드(선택 시각 상태·지금 작업·작업자 필요) · 판 꺼내기 대기 · 상태별 시간 · 작업자 · AMR
+  [v0.8.3] 실행 = 워밍업(parameters.py WARMUP_TIME) 뒤 1–4주, 모든 숫자는 kpi.py 정의. KPIs 에 보고서 숫자(30회 평균 ± CI) 비교
   KPIs      : 핵심 KPI · 단계별 시간 · 일별 추이 · 자원 가동률/병목
   Run       : 공정 단계(01 주문 ~ 06 포장·출하, 인력·운반, 고장)별 설정을 바꿔 다시 실행 + 실행 기록(이전 실행 대비 변화)
   Plates    : 플레이트별 부품 배치 그림(실제 가로×세로) · 출력시간 계산 · 부품 종류 × 기종별 판 1장 적재 수 · 계산기
@@ -50,7 +51,7 @@ from src.scheduler.dispatch import RULES
 PAGES = ("Status", "Orders", "Schedule", "Equipment", "KPIs", "Run", "Plates")
 ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
 DEFAULT_RULE = SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE
-DEFAULT_PARAMS = ("Normal", 1, 42, DEFAULT_RULE, ())
+DEFAULT_PARAMS = ("Normal", 2, 42, DEFAULT_RULE, ())    # [v0.8.3] 워밍업 뒤 2주
 PLOT_LAYOUT = dict(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                    font=dict(color="#1F2328", size=14, family="InterMES, Pretendard, system-ui, sans-serif"), colorway=[CHART["main"], CHART["wait"], CHART["second"]])
 
@@ -70,9 +71,57 @@ def get_summary(params):
 @st.cache_data(show_spinner="Building the factory console...", max_entries=12)
 def get_console(params, step_min):
     res = get_res(params)
-    times = data.replay_times_all(step_min, res.end_time)
+    times = data.replay_times_all(step_min, res.end_time, start=M.measure_start(res))   # [v0.8.3] 워밍업 뒤부터
     states = data.replay_states(res, times)
     return states, M.console_frames(res, times, states), M.feed_events(res)
+
+
+@st.cache_data(show_spinner=False)
+def get_report_figures():
+    """[v0.8.3] 보고서 숫자 (30회 × 100주 평균 ± 95% CI, python -m src.experiments.report_figures 로 만든 파일)."""
+    from src.experiments.report_figures import load
+    return load()
+
+
+REPORT_ROWS = (("on_time_all", "On-time rate", "pct"), ("on_time_urgent", "On-time (urgent)", "pct"),
+               ("lead_work_h_mean", "Mean lead time (working h)", "h"), ("throughput_per_week", "Shipped / week", "n"),
+               ("printer_rho", "Printer load ρ", "pct"), ("wip_mean", "WIP (time-avg)", "n"),
+               ("util_post_process_workers", "Post-process workers busy", "pct"))
+
+
+def report_section(k):
+    """[v0.8.3] 이 실행(몇 주 · 1회) 과 보고서 숫자(30회 · 100주) 를 나란히. 시나리오 · 프리셋 기본 설정일 때만 같은 조건."""
+    figs = get_report_figures()
+    scenario, weeks, _, rule, ov = params
+    st.markdown("#### This run vs the report figures")
+    sc = (figs or {}).get("scenarios", {}).get(scenario)
+    if not sc:
+        note("No report figures saved for this scenario. Make them with "
+             "<code>python -m src.experiments.report_figures</code> (1–3 min).")
+        return
+    fmt = {"pct": lambda v: pct(v), "h": lambda v: num(v, " h", 1), "n": lambda v: num(v, "", 1)}
+    rows = []
+    for key, label, kind in REPORT_ROWS:
+        f = sc["kpis"].get(key)
+        if not f:
+            continue
+        v = k.get(key)
+        inside = (v is not None and v == v and f["ci_lo"] <= v <= f["ci_hi"])
+        rows.append({"KPI": label, f"This run ({weeks} wk, 1 run)": fmt[kind](v),
+                     f"Report mean ({sc['reps']} × {sc['weeks']} wk)": fmt[kind](f["mean"]),
+                     "95% CI of the mean": f"{fmt[kind](f['ci_lo'])} – {fmt[kind](f['ci_hi'])}",
+                     "This run inside CI": "yes" if inside else "no"})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    same = not ov and rule == sc.get("rule", rule)
+    note(("Same settings as the report. " if same else
+          "⚠ This run changed settings (Run page), so the report figures above are for the plain "
+          f"<b>{scenario}</b> settings and are not directly comparable. ")
+         + f"A run of a few weeks is one sample and often falls outside the 95% CI of the 30-run mean — "
+           f"use the report figures for conclusions. "
+         + (f"{scenario} is reported over {sc['weeks']} weeks because it takes about 160 weeks to settle. "
+            if sc["weeks"] > 100 else "")
+         + f"Both use a {sc['warmup_weeks']}-week warm-up. Saved {figs.get('generated', '')} "
+           f"({figs.get('version', '')}).")
 
 
 @st.cache_data(show_spinner=False, max_entries=6)
@@ -109,7 +158,26 @@ def num(x, unit="", digits=1):
     return "–" if x is None or (isinstance(x, float) and math.isnan(x)) else f"{x:,.{digits}f}{unit}"
 
 
-def tone_rate(x, good=0.95, warn=0.85):
+def tone_rho(r):
+    """[v0.8.3] 프린터 부하율 색 = Zone 열과 같은 기준 (kpi.zone: < 50% Safe · 50–70% Caution · ≥ 70% Critical)."""
+    if r is None or (isinstance(r, float) and math.isnan(r)):
+        return ""
+    return "bad" if r >= 0.70 else ("warn" if r >= 0.50 else "")
+
+
+def lead_text(k):
+    """[v0.8.3] 리드타임은 보고서와 같은 근무시간(h). 근무일(8 h) 은 보조."""
+    h = k.get("lead_work_h_mean")
+    if h is None or h != h:
+        return "–", ""
+    day = 8.0 if res.cfg.USE_WORK_CALENDAR else 24.0          # 달력을 끄면 하루 = 24 h
+    return f"{h:.1f} h", f"working hours · ≈ {h / day:.1f} working days"
+
+
+def tone_rate(x, good=None, warn=None):
+    """[v0.8.3] 화면 기준값 (mes_data.ON_TIME_GOOD / ON_TIME_WARN) — 모델 · 보고서 값 아님."""
+    good = M.ON_TIME_GOOD if good is None else good
+    warn = M.ON_TIME_WARN if warn is None else warn
     if x is None or (isinstance(x, float) and math.isnan(x)):
         return ""
     return "good" if x >= good else ("warn" if x >= warn else "bad")
@@ -119,10 +187,12 @@ def note(text):
     st.markdown(f'<div class="mes-note">{text}</div>', unsafe_allow_html=True)
 
 
-def time_ticks(t_end):
-    """x축 눈금: 하루 00:00 (기간이 길면 간격을 넓힘). t=0 = Day 1 09:00."""
-    step = 24 if t_end / 24 <= 15 else 48
-    vals, t = [0.0], 15.0
+def time_ticks(t_end, t_start=0.0):
+    """x축 눈금: 하루 00:00 (기간이 길면 간격을 넓힘). t=0 = Day 1 09:00. t_start = 워밍업 끝 [v0.8.3]."""
+    step = 24 if (t_end - t_start) / 24 <= 15 else 48
+    vals, t = [t_start], 15.0
+    while t <= t_start:
+        t += 24
     while t <= t_end + 1e-9:
         if (t + 9) % step == 0:
             vals.append(t)
@@ -162,8 +232,10 @@ def fmt_value(v):
 def run_text(params, res):
     scenario, weeks, seed, rule, ov = params
     # 맨 위 줄 항목 [(이름, 값), ...]
-    items = [("Scenario", scenario), ("Period", f"{weeks} week{'s' if weeks != 1 else ''}"), ("Seed", seed),
-             ("Dispatch", rule), ("Arrivals", f"λ {res.cfg.arrival_rate_per_week:.0f}/wk"),
+    warm = int(round(M.measure_start(res) / 168))
+    items = [("Scenario", scenario),
+             ("Period", f"{weeks} week{'s' if weeks != 1 else ''}" + (f" after {warm}-wk warm-up" if warm else "")),
+             ("Seed", seed), ("Dispatch", rule), ("Arrivals", f"λ {res.cfg.arrival_rate_per_week:.2f}/wk"),
              ("Orders", len(res.orders)), ("Plates", len(res.batches))]
     bn, bv = get_summary(params)["bottleneck"]
     if bn:
@@ -210,9 +282,9 @@ def _param_diff(a, b):
         if a[i] != b[i]:
             out.append(f"{name} {a[i]} → {b[i]}")
     da, db = dict(a[4]), dict(b[4])
-    base = M.defaults()
+    base_a, base_b = M.defaults(a[0]), M.defaults(b[0])        # [v0.8.3] 각 실행의 시나리오 · 프리셋 값 기준
     for k in dict.fromkeys(list(da) + list(db)):
-        va, vb = da.get(k, base.get(k)), db.get(k, base.get(k))
+        va, vb = da.get(k, base_a.get(k)), db.get(k, base_b.get(k))
         if va == vb:
             continue
         if k == "PART_CATALOG" and isinstance(va, dict) and isinstance(vb, dict):     # 바뀐 종류 비율만
@@ -281,16 +353,28 @@ def page_status():
                              format_func=lambda m: f"{m} min", key="st_step",
                              help="Time between replay frames. Shorter is smoother but slower to prepare")
         st.markdown(
-            "- **Performance**: counted from the start up to the replay time. On-time rate uses shipped orders only.\n"
+            f"- **Start**: the model first runs a {M.WARMUP_WEEKS}-week warm-up (not replayed) so the factory is already busy "
+            "when the replay starts, as in the report. Day numbers count from the very start, so the replay begins on "
+            f"Day {int(M.measure_start(res) // 24) + 1}.\n"
+            "- **Performance**: orders received after the warm-up, up to the replay time — the same rules as the KPIs page: "
+            "an open order past its due date counts as late, lead time is in working hours. **Open orders** = every "
+            "unshipped order in the factory.\n"
             "- **Process flow**: orders at each stage right now, split into **work** (being processed), **wait** "
             "(queued, or paused out of hours) and **move** (on the way to that stage).\n"
             "- **Needs attention**: machine down or urgent order past due (red), printer needs an operator or a stage "
             f"has {M.QUEUE_ALERT}+ orders waiting (orange), maintenance (blue). Click a row to jump to when it started; "
             "marks on the timeline show the same moments.\n"
-            "- **Due soon / Events**: open orders with the nearest due date, and the event log.\n"
+            f"- **Due soon / Events**: open orders with the nearest due date, and the event log. 'Soon' = less than "
+            f"{M.DUE_SOON_WORK_H:g} working hours left (due dates count working hours, so a Friday-evening order due "
+            "Monday morning has 0–1 working hours left).\n"
+            f"- **Screen thresholds** (colours only — not model inputs, not report values): on-time green ≥ "
+            f"{M.ON_TIME_GOOD:.0%}, red &lt; {M.ON_TIME_WARN:.0%}; queue alarm at {M.QUEUE_ALERT}+ orders; unload wait "
+            f"warning above {M.UNLOAD_WAIT_WARN_H:g} h/week; printer load zones 50% / 70% (Hopp &amp; Spearman).\n"
+            "- **Short jobs**: a wash or UV load takes about 10 minutes, shorter than one replay step. A machine card or "
+            "3D label then shows 'N job(s) done since last frame'.\n"
             "- **Bottom bar**: state of every machine, play / pause, day jump, speed and the timeline.\n"
             "- **3D / Plan**: grey = normal, colour only for what needs action. Drag = move, right-drag (or Shift+drag) = rotate / tilt, "
-            "wheel = zoom to the cursor, hover = details, double-click a machine = fly close. Only machines with a roof name plate are simulated: all other machines are shown switched off. The big screen in the 3D design room shows the live cell status. Room buttons at the "
+            "wheel = zoom to the cursor, hover = details, double-click a machine = fly close. Only machines with a roof name plate are simulated: all other machines are shown switched off (WebGL engine; the Classic engine shows them translucent). If the run has more printers than SL-600 bays, the extra ones are drawn in spare SL-1600 / SL-2300 bays with the same SL-600 model specs. AMRs (in AMR transport mode, WebGL engine) are drawn as small carts in the corridor: the model only knows which door an AMR is at and when it moves (not its path inside the corridor), so the cart waits at that door and moves door to door. The big screen in the 3D design room shows the live cell status. Room buttons at the "
             "bottom fly to a room, **Tour** visits the rooms in process order, **Labels / Walls / Flow** switch name "
             "tags, room walls and the order route on or off. Plan: wheel = zoom, drag = move, double-click = fit.\n"
             "- **Orders / Schedule / Equipment** (buttons over the 3D view) open a window that follows the replay "
@@ -305,18 +389,27 @@ def page_status():
 
 # ------------------------------------------------------------------ Orders
 def page_orders():
-    df = get_orders(params)
-    counts = df["Status"].value_counts()
+    df_all = get_orders(params)
     k = get_summary(params)["kpis"]
+    # [v0.8.3] 위 칸 · 기본 표 = 측정 구간(워밍업 뒤) 접수 주문 = 납기 준수율과 같은 주문
+    warm_n = int((~df_all["_measured"]).sum())
+    df = df_all[df_all["_measured"]]
+    counts = df["Status"].value_counts()
     st.markdown(kpi_tiles([
-        ("Orders received", f"{len(df):,}", f"{params[1]} week(s)", ""),
+        ("Orders received", f"{len(df):,}", f"in {params[1]} week(s) after warm-up", ""),
         ("Shipped on time", f"{counts.get('Shipped on time', 0):,}", "", "good"),
         ("Shipped late", f"{counts.get('Shipped late', 0):,}", "", "bad" if counts.get("Shipped late", 0) else ""),
-        ("In progress", f"{counts.get('In progress', 0):,}", "at end of run", ""),
+        ("In progress", f"{counts.get('In progress', 0):,}",
+         # [v0.8.3] Status 화면 'Open orders' 는 공장 안 전체 (워밍업 중 접수 포함) — 같은 끝 시각 숫자를 함께 보여 줌
+         f"at end of run · {int((df_all['Status'].isin(['In progress', 'Late (open)'])).sum()):,} open incl. warm-up orders", ""),
         ("Late (open)", f"{counts.get('Late (open)', 0):,}", "past due, not shipped", "bad" if counts.get("Late (open)", 0) else ""),
         ("On-time rate", pct(k["on_time_all"]), "open orders past due count as late", tone_rate(k["on_time_all"])),
     ]), unsafe_allow_html=True)
 
+    if warm_n and st.toggle(f"Also list the {warm_n:,} orders received during the warm-up", value=False,
+                            help="They were already in the factory when the shown period starts. KPIs leave them out, "
+                                 "like the report."):
+        df = df_all
     c = st.columns([2, 2, 1, 2])
     status = c[0].multiselect("Status", list(df["Status"].unique()), default=[], placeholder="All statuses")
     ptypes = c[1].multiselect("Part type", sorted(df["Part type"].unique()), default=[], placeholder="All part types")
@@ -338,7 +431,8 @@ def page_orders():
     st.caption(f"{len(view):,} of {len(df):,} orders · sorted by due date · click a row to trace it")
     ev = st.dataframe(view[shown], hide_index=True, width="stretch", height=380, on_select="rerun",
                       selection_mode="single-row", key="ord_tbl",
-                      column_config={"Lead time (h)": st.column_config.NumberColumn(format="%.1f"),
+                      column_config={"Lead time (working h)": st.column_config.NumberColumn(format="%.1f"),
+                                     "Lead time (calendar h)": st.column_config.NumberColumn(format="%.1f"),
                                      "Slack at finish (h)": st.column_config.NumberColumn(format="%.1f")})
     rows = getattr(getattr(ev, "selection", None), "rows", []) if ev is not None else []
     if rows:
@@ -359,7 +453,8 @@ def page_orders():
                 f"{M.order_status(o, res.end_time)}")
     st.markdown(route_html(route, upto, cur), unsafe_allow_html=True)
     note(f"Arrived {fmt_time(o.arrival_time)} · due {fmt_time(o.due_date)}"
-         + (f" · shipped {fmt_time(o.completed_time)} (lead time {o.completed_time - o.arrival_time:.1f} h)" if done else "")
+         + (f" · shipped {fmt_time(o.completed_time)} (lead time {res.calendar.work_hours(o.arrival_time, o.completed_time):.1f} "
+            f"working h · {o.completed_time - o.arrival_time:.1f} calendar h)" if done else "")
          + f" · {size} · reprints {o.reworks}")
     br = M.order_stage_breakdown(res, oid)
     left, right = st.columns([3, 2])
@@ -395,12 +490,17 @@ def page_orders():
 def page_schedule():
     bf = get_batches(params)
     k = get_summary(params)["kpis"]
+    # [v0.8.3] KPIs 와 같은 기준: 워밍업 뒤 확정(closed)한 판 (kpi.mean_batch_size 와 같은 판 집합)
+    t0 = M.measure_start(res)
+    bk = bf[bf["_closed"].notna() & (bf["_closed"] >= t0)]
+    n_fin = int((bk["_end"].notna()).sum())
     st.markdown(kpi_tiles([
-        ("Plates printed", f"{bf['_start'].notna().sum():,}", f"{len(bf):,} formed", ""),
-        ("Mean parts / plate", num(k.get("mean_batch_size"), "", 1), "", ""),
-        ("Mean plate fill", pct(bf["Fill"].mean()), f"close at {res.cfg.BATCH_FILL_RATIO:.0%}" if res.cfg.BATCH_FILL_RATIO else "", ""),
-        ("Mean build time", num(k.get("mean_build_time_h"), " h", 2), "setup + layers", ""),
-        ("Printer load ρ", pct(k.get("printer_rho")), "vs effective capacity", tone_rate(1 - (k.get("printer_rho") or 0), 0.3, 0.2)),
+        ("Plates closed", f"{len(bk):,}", f"after warm-up · {n_fin:,} finished printing", ""),
+        ("Mean parts / plate", num(k.get("mean_batch_size"), "", 1), "closed plates", ""),
+        ("Mean plate fill", pct(bk["Fill"].mean() if len(bk) else None),
+         "closed plates" + (f" · close at {res.cfg.BATCH_FILL_RATIO:.0%}" if res.cfg.BATCH_FILL_RATIO else ""), ""),
+        ("Mean build time", num(k.get("mean_build_time_h"), " h", 2), "setup + recoat + laser scan", ""),
+        ("Printer load ρ", pct(k.get("printer_rho")), "vs effective capacity", tone_rho(k.get("printer_rho"))),
         ("Mean printer wait", num(k.get("printer_wait_h_mean"), " h", 2), "plate closed → print start", ""),
     ]), unsafe_allow_html=True)
     show_post = st.toggle("Also show washer and UV curer runs", value=False)
@@ -435,10 +535,10 @@ def page_schedule():
             marker=dict(color=MES_STATE_COLORS[stt] if stt != "Running" else CHART["wait"]), opacity=0.9,
             customdata=[[stt, fmt_time(a), fmt_time(b)] for a, b in zip(sub["start"], sub["end"])],
             hovertemplate="%{y} · %{customdata[0]}<br>%{customdata[1]} → %{customdata[2]}<extra></extra>"))
-    tv, tl = time_ticks(res.end_time)
+    tv, tl = time_ticks(res.end_time, M.measure_start(res))
     fig.update_layout(**PLOT_LAYOUT, barmode="overlay", height=140 + 60 * len(rows), margin=dict(l=10, r=10, t=10, b=10),
                       legend=dict(orientation="h", y=1.02, x=0, yanchor="bottom"), bargap=0.25)
-    fig.update_xaxes(range=[0, res.end_time], tickvals=tv, ticktext=tl, gridcolor="rgba(0,0,0,0.07)",
+    fig.update_xaxes(range=[M.measure_start(res), res.end_time], tickvals=tv, ticktext=tl, gridcolor="rgba(0,0,0,0.07)",
                      rangeslider=dict(visible=True, thickness=0.06))
     fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(rows)), title=None)
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
@@ -453,7 +553,8 @@ def page_schedule():
 def page_equipment():
     s = get_summary(params)
     step = 0.5
-    times = [round(i * step, 4) for i in range(int(res.end_time / step) + 1)]
+    t_w = M.measure_start(res)                              # [v0.8.3] 워밍업 뒤부터
+    times = [round(t_w + i * step, 4) for i in range(int((res.end_time - t_w) / step) + 1)]
     t = st.select_slider("Look at time", options=times, value=times[-1], format_func=fmt_time, key="eq_t")
     now = M.equipment_now(res, t)
     need = M.printer_operator_status(res, t, get_unload(params), states={u: v[0] for u, v in now.items()})
@@ -461,7 +562,7 @@ def page_equipment():
     st.markdown(kpi_tiles([
         ("Printers needing an operator now", f"{sum(1 for v in need.values() if v)} of {len(need)}", fmt_time(t), ""),
         ("Finished plates waiting to be unloaded", num(ow["unload_wait_h_per_week"], " h/wk"),
-         "print end → a worker starts unloading (sum over plates)", "warn" if ow["unload_wait_h_per_week"] > 40 else ""),
+         "print end → a worker starts unloading (sum over plates)", "warn" if ow["unload_wait_h_per_week"] > M.UNLOAD_WAIT_WARN_H else ""),
         ("Printer idle while plates wait", num(ow["idle_with_work_h_per_week"], " h/wk"),
          "work was there but nobody could load it (out of hours)", ""),
     ]), unsafe_allow_html=True)
@@ -494,8 +595,10 @@ def page_equipment():
     fig.update_xaxes(title="hours (calendar)", gridcolor="rgba(0,0,0,0.07)")
     fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(list(sh.index))))
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    note("Printers run unattended at night and on weekends; washer and UV curer only in working hours "
-         "(Waiting = paused out of hours).")
+    note(("Printers run unattended at night and on weekends; washer and UV curer only in working hours "
+          if res.cfg.PRINTER_UNATTENDED or not res.cfg.USE_WORK_CALENDAR else
+          "Unattended printing is off in this run: printers, washer and UV curer all run in working hours only ")
+         + "(Waiting = paused out of hours). Hours are counted after the warm-up.")
     c1, c2 = st.columns([3, 2])
     with c1:
         st.markdown("#### Workers")
@@ -516,17 +619,17 @@ def page_equipment():
 def page_kpis():
     s = get_summary(params)
     k = s["kpis"]
-    lead_d = k["lead_work_h_mean"] / 8 if k["lead_work_h_mean"] == k["lead_work_h_mean"] else float("nan")
     st.markdown(kpi_tiles([
         ("Throughput", num(k["throughput_per_week"], "", 0), "orders shipped / week", ""),
-        ("On-time rate", pct(k["on_time_all"]), "all orders · target 95%", tone_rate(k["on_time_all"])),
+        ("On-time rate", pct(k["on_time_all"]), f"all orders · screen goal {M.ON_TIME_GOOD:.0%}", tone_rate(k["on_time_all"])),
         ("On-time (normal)", pct(k["on_time_normal"]), "", tone_rate(k["on_time_normal"])),
         ("On-time (urgent)", pct(k["on_time_urgent"]), "", tone_rate(k["on_time_urgent"])),
-        ("Mean lead time", num(lead_d, " d", 1), "working days (8 h)", ""),
+        ("Mean lead time", *lead_text(k), ""),
         ("WIP (time-avg)", num(k["wip_mean"], "", 0), f"max {num(k.get('wip_max'), '', 0)}", ""),
-        ("Printer load ρ", pct(k["printer_rho"]), "≥ 70% critical zone", tone_rate(1 - (k["printer_rho"] or 0), 0.3, 0.2)),
+        ("Printer load ρ", pct(k["printer_rho"]), "≥ 70% critical zone", tone_rho(k["printer_rho"])),
         ("Reprint share", pct(k["rework_share_printed"]), "of printed parts", ""),
     ]), unsafe_allow_html=True)
+    report_section(k)
     bn_name, bn_val = s["bottleneck"]
     if bn_name:
         st.markdown(f'<div class="mes-chip warn" style="display:inline-block;margin-bottom:8px">Bottleneck: '
@@ -549,6 +652,7 @@ def page_kpis():
         st.markdown("#### Orders shipped and WIP per day")
         d = s["daily"]
         if not d.empty:
+            d = d.assign(day=d["day"] + int(M.measure_start(res) // 24))   # [v0.8.3] 재생 화면과 같은 날짜 (워밍업 뒤 = Day 36 …)
             fig = go.Figure()
             fig.add_trace(go.Bar(x=d["day"], y=d["throughput"], name="Shipped", marker=dict(color=CHART["wait"])))
             fig.add_trace(go.Scatter(x=d["day"], y=d["wip_mean"], name="WIP (mean)", mode="lines+markers",
@@ -567,12 +671,16 @@ def page_kpis():
                                 "Mean wait (h)": st.column_config.NumberColumn(format="%.2f"),
                                 "Mean queue": st.column_config.NumberColumn(format="%.2f")})
     note("Zones: &lt;50% Safe · 50–70% Caution · ≥70% Critical (Hopp &amp; Spearman). Printer = load ρ vs effective capacity; "
-         "others = utilization in working hours. Full validation tables are in the original dashboard (Developer view).")
+         "others = utilization in working hours. The printer row has two numbers on purpose: <b>Utilization</b> = busy "
+         "share of all calendar hours (24/7); <b>Bottleneck metric</b> = load ρ = busy hours / measured effective capacity "
+         f"({res.cfg.printer_capacity_h_per_week:.1f} h/week in this run), the value the report uses for the bottleneck. "
+         "Full validation tables are in the original dashboard (Developer view).")
 
 
 # ------------------------------------------------------------------ Run
-def _widget(p, cur, default):
-    key, label, kind = f"run_{p['key']}", p["label"], p["kind"]
+def _widget(p, cur, default, tag="", lam=None):
+    # [v0.8.3] 키에 시나리오 이름을 붙여, 시나리오를 바꾸면 칸이 그 프리셋 값으로 새로 채워지게 (프린터 규칙 칸과 같은 방식)
+    key, label, kind = f"run_{p['key']}{tag}", p["label"], p["kind"]
     hlp = (p.get("help", "") + "\n\n" if p.get("help") else "") + f"Default: {fmt_value(default)}"
     if kind == "int":
         return int(st.number_input(label, min_value=p.get("min"), max_value=p.get("max"), value=int(cur),
@@ -604,9 +712,12 @@ def _widget(p, cur, default):
             return default
         return new
     if kind in ("opt_int", "opt_float"):
+        if kind == "opt_float" and p["key"] == "ORDER_ARRIVAL_RATE_PER_WEEK" and lam:
+            hlp += f"\n\nOff = the scenario's own rate ({lam:g}/week)."
         on = st.checkbox(label, value=cur is not None, key=key + "_on", help=hlp)
+        # [v0.8.3] 꺼진 λ 칸은 고른 시나리오의 λ (예전에는 지금 실행의 λ: Stress 를 골라도 8.25 로 보였음)
         start = cur if cur is not None else (p.get("start") or default or
-                                             (res.cfg.arrival_rate_per_week if kind == "opt_float" else 1))
+                                             ((lam or res.cfg.arrival_rate_per_week) if kind == "opt_float" else 1))
         if kind == "opt_int":
             v = st.number_input(f"{label} value", min_value=int(p.get("min", 0)), value=int(start), step=1,
                                 key=key + "_v", disabled=not on, label_visibility="collapsed")
@@ -631,22 +742,30 @@ def _widget(p, cur, default):
 
 def page_run():
     scenario, weeks, seed, rule, ov = params
-    defaults = M.defaults()
-    current = {**defaults, **dict(ov)}
     st.markdown("#### Simulation run")
     c = st.columns(4)
     sc_opts = list(data.SCENARIO_OPTIONS)
     new_scenario = c[0].selectbox("Scenario", sc_opts, index=sc_opts.index(scenario), key="run_scenario",
                                   help="Rush Order / With Limits / Recommended / Cross Help = presets on top of Normal "
                                        "(assumed values). Recommended = Normal + urgent-first dispatch")
-    new_weeks = c[1].slider("Period (weeks)", 1, 4, int(weeks), key="run_weeks")
+    new_weeks = c[1].slider("Period (weeks)", 1, 4, int(weeks), key="run_weeks",
+                            help=f"Weeks shown after a {M.WARMUP_WEEKS}-week warm-up (the warm-up is simulated but not "
+                                 "shown or counted, as in the report). A few weeks is one sample: the report uses "
+                                 "100 weeks × 30 runs, see KPIs → Report figures")
     new_seed = c[2].number_input("Random seed", min_value=0, value=int(seed), step=1, key="run_seed")
+    # [v0.8.3] 아래 칸은 고른 시나리오 · 프리셋의 실제 값 (예전에는 프리셋을 골라도 parameters.py 값을 보여 줌).
+    #   시나리오를 바꾸면 칸을 그 프리셋 값으로 다시 채움
+    defaults = M.defaults(new_scenario)
+    current = {**defaults, **dict(ov)} if new_scenario == scenario else dict(defaults)
+    sc_tag = "_" + "".join(ch for ch in new_scenario if ch.isalnum())
+    sc_lam = data.build_config(new_scenario, 1, 0, "FCFS").arrival_rate_per_week   # 고른 시나리오의 실제 λ
     rules = list(RULES)
     start_rule = rule if new_scenario == scenario else preset_rule(new_scenario)   # 시나리오를 바꾸면 그 프리셋의 규칙
     new_rule = c[3].selectbox("Printer dispatch rule", rules, index=rules.index(start_rule),
                               key=f"run_rule_{''.join(ch for ch in new_scenario if ch.isalnum())}")
-    note("Settings are grouped by process step like the factory route. Changed values are compared with "
-         "config/parameters.py — the parameter file itself is never edited.")
+    note("Settings are grouped by process step like the factory route. The boxes show the values this scenario "
+         f"really runs with (<b>{new_scenario}</b> = config/parameters.py" + (" + the preset" if new_scenario in data.PRESETS else "")
+         + "); changed values are compared with those. The parameter file itself is never edited.")
     values = {}
     for i, (title, desc, items) in enumerate(M.RUN_SECTIONS):
         n_changed = sum(1 for p in items if current[p["key"]] != defaults[p["key"]])
@@ -655,8 +774,8 @@ def page_run():
             cols = st.columns(3)
             for j, p in enumerate(items):
                 with cols[j % 3]:
-                    values[p["key"]] = _widget(p, current[p["key"]], defaults[p["key"]])
-    overrides = M.changed_overrides(values)
+                    values[p["key"]] = _widget(p, current[p["key"]], defaults[p["key"]], sc_tag, lam=sc_lam)
+    overrides = M.changed_overrides(values, new_scenario)
     new_params = (new_scenario, int(new_weeks), int(new_seed), new_rule, overrides)
     pending = new_params != params
     b1, b2, b3 = st.columns([1, 1, 3])
@@ -703,17 +822,30 @@ def page_plates():
         st.info("No build plates in this run.")
         return
     plate = cfg.BUILD_PLATE_AREA_MM2
+    # [v0.8.3] 위 칸 · 채움 그래프 = Schedule · KPIs 와 같은 판 (워밍업 뒤 확정한 판, kpi.mean_batch_size 와 같은 집합).
+    #   판 목록 · 배치 그림은 모든 판 (3D 프린터 안에 보이는 워밍업 판도 찾을 수 있게, 'warm-up' 표시)
+    t0 = M.measure_start(res)                  # [v0.8.3] kpi 측정 시작 (csv 모드 = 0)
+    measured = [b for b in batches if b.closed_time is not None and b.closed_time >= t0]
+    n_warm = sum(1 for b in batches if b.closed_time is not None and b.closed_time < t0)
+    incl = bool(n_warm) and st.toggle(f"Include the {n_warm:,} plates closed during the warm-up in the numbers", value=False,
+                                      key="pl_warm", help="Off = the same plates as the Schedule and KPIs pages (closed after "
+                                                          "the warm-up, like the report). The plate list below always has every plate.")
+    shown = [b for b in batches if b.closed_time is not None] if incl else measured
     st.markdown(kpi_tiles([
         ("Build plate", f"{side:.0f} × {side:.0f} mm", f"{plate:,.0f} mm² (model setting)", ""),
         ("Close rule", f"fill ≥ {cfg.BATCH_FILL_RATIO:.0%}" if cfg.BATCH_FILL_RATIO else "–",
          close_rule_text(cfg), ""),
-        ("Plates", f"{len(batches):,}", "formed in this run", ""),
-        ("Mean parts / plate", num(sum(b.n_parts for b in batches) / len(batches), "", 1), "", ""),
-        ("Mean fill", pct(sum(b.total_area for b in batches) / plate / len(batches)), "footprint area / plate", ""),
+        ("Plates closed", f"{len(shown):,}", "incl. warm-up" if incl else "after warm-up (as Schedule · KPIs)", ""),
+        ("Mean parts / plate", num(sum(b.n_parts for b in shown) / len(shown) if shown else None, "", 1), "", ""),
+        ("Mean fill", pct(sum(b.total_area for b in shown) / plate / len(shown) if shown else None), "footprint area / plate", ""),
     ]), unsafe_allow_html=True)
 
+    def _tag(b):
+        if b.closed_time is None:
+            return " · open"
+        return " · warm-up" if b.closed_time < t0 else ""
     labels = {b.batch_id: f"{b.batch_id} · {b.printer or 'not printed'} · {b.n_parts} parts · fill {b.total_area / plate:.0%}"
-              + (" · urgent" if b.has_urgent else "") for b in batches}
+              + (" · urgent" if b.has_urgent else "") + _tag(b) for b in batches}
     left, right = st.columns([1, 1])
     with left:
         bid = st.selectbox("Plate", list(labels), format_func=labels.get, key="pl_sel")
@@ -770,22 +902,25 @@ def page_plates():
                                "Due": fmt_time(p.order.due_date)} for p in b.parts])
         st.dataframe(parts, hide_index=True, width="stretch", height=260)
 
-    st.markdown("#### Fill of every plate")
-    fills = pd.DataFrame([{"Plate": x.batch_id, "Fill": x.total_area / plate, "Urgent": x.has_urgent,
-                           "Parts": x.n_parts} for x in batches])
-    fig = go.Figure(go.Bar(x=fills["Plate"], y=fills["Fill"],
-                           marker=dict(color=[CHART["urgent"] if u else CHART["normal"] for u in fills["Urgent"]]),
-                           customdata=fills[["Parts"]].values,
-                           hovertemplate="%{x} · fill %{y:.0%} · %{customdata[0]} parts<extra></extra>"))
-    if cfg.BATCH_FILL_RATIO:
-        fig.add_hline(y=cfg.BATCH_FILL_RATIO, line=dict(color=CHART["line"], dash="dot"),
-                      annotation_text=f"close at {cfg.BATCH_FILL_RATIO:.0%}", annotation_position="top left")
-    fig.update_layout(**PLOT_LAYOUT, height=240, margin=dict(l=10, r=10, t=10, b=10), showlegend=False)
-    fig.update_yaxes(tickformat=".0%", range=[0, 1.05], gridcolor="rgba(0,0,0,0.07)")
-    fig.update_xaxes(showticklabels=len(fills) <= 40)
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    note("Dark = plate with urgent parts. Plates below the line were closed by the max-wait rule (T) or "
-         "because the next part did not fit on the plate.")
+    st.markdown("#### Fill of every plate" + (" (incl. warm-up)" if incl else " (closed after warm-up)"))
+    if not shown:
+        st.info("No plates closed after the warm-up.")
+    else:
+        fills = pd.DataFrame([{"Plate": x.batch_id, "Fill": x.total_area / plate, "Urgent": x.has_urgent,
+                               "Parts": x.n_parts} for x in shown])
+        fig = go.Figure(go.Bar(x=fills["Plate"], y=fills["Fill"],
+                               marker=dict(color=[CHART["urgent"] if u else CHART["normal"] for u in fills["Urgent"]]),
+                               customdata=fills[["Parts"]].values,
+                               hovertemplate="%{x} · fill %{y:.0%} · %{customdata[0]} parts<extra></extra>"))
+        if cfg.BATCH_FILL_RATIO:
+            fig.add_hline(y=cfg.BATCH_FILL_RATIO, line=dict(color=CHART["line"], dash="dot"),
+                          annotation_text=f"close at {cfg.BATCH_FILL_RATIO:.0%}", annotation_position="top left")
+        fig.update_layout(**PLOT_LAYOUT, height=240, margin=dict(l=10, r=10, t=10, b=10), showlegend=False)
+        fig.update_yaxes(tickformat=".0%", range=[0, 1.05], gridcolor="rgba(0,0,0,0.07)")
+        fig.update_xaxes(showticklabels=len(fills) <= 40)
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+        note("Dark = plate with urgent parts. Plates below the line were closed by the max-wait rule (T) or "
+             "because the next part did not fit on the plate.")
 
     if cfg.PART_CATALOG:
         st.markdown("#### Part types × printer model — how many fit on one plate?")
@@ -804,7 +939,8 @@ def page_plates():
             note(f"One typical part of each type (mid-range width and depth, most likely height), packed in a grid with a "
                  f"{cfg.PLATE_PART_GAP_MM if cfg.PLATE_PART_GAP_MM is not None else 2:g} mm gap. 'too big' = taller or wider "
                  "than the build volume. Build sizes from layout.json: SL-600 official; SL-1600 / SL-2300 estimated. "
-                 "Only the two SL-600 printers are in the simulation; the other models are shown for comparison.")
+                 f"Only the SL-600 is simulated ({cfg.VPP_PRINTER_COUNT} printer(s) in this run); the other models are "
+                 "shown for comparison.")
 
     st.markdown("#### Plate calculator — how many of one part fit on a plate?")
     c = st.columns([1, 1, 1, 2])
@@ -827,7 +963,10 @@ def page_plates():
     components.html(f"<div style='background:#FFFFFF'>{grid_svg(side, ww, dd, nc, nr, cap['per_plate'], size=320, gap=gap)}</div>",
                     height=340)
     note("Drawn: the number of parts the model would put on one plate (the smaller of grid fit and the close rule). "
-         "Printing time depends only on the tallest part, so filling the plate lowers the time per part.")
+         + ("Printing time = setup + layers (set by the tallest part) × recoat + laser scan of every part's area, so more parts "
+            "make the plate take longer; only the setup and recoat time is shared, which lowers the time per part a little."
+            if res.cfg.VPP_BUILD_TIME_MODE == "scan" else
+            "Printing time depends only on the tallest part, so filling the plate lowers the time per part."))
 
 
 # ------------------------------------------------------------------ 메뉴 연결

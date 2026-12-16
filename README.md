@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.8.2** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.8.3** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -25,13 +25,17 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 
 실험은 `python -m src.experiments.<이름>`: `calibrate` (λ · 용량 재보정), `batch_wait` (판 확정 대기), `staffing` (인원),
 `urgent` (긴급 규칙), `night` (밤 · 주말), `queue_limits` (큐 상한), `recommended` (프리셋 비교),
-`sensitivity` (추정값 ±30% · 충전률), `stability` (워밍업), `validity` (공개 자료 대조).
+`sensitivity` (추정값 ±30% · 충전률), `stability` (워밍업), `validity` (공개 자료 대조),
+`report_figures` (MES 콘솔 KPIs 화면의 보고서 숫자: 시나리오 · 프리셋별 30회 평균 ± 95% CI → `dashboard/assets/report_figures.json`, 가정값을 바꾸면 다시 실행).
 메모리가 부족하면 `--jobs 2`. 결과는 `outputs/` (git 에 올리지 않음).
 
 ## MES 콘솔
 
 `dashboard/mes_app.py`. 맨 위에 실행 조건 · 종료 시각, 메뉴 Status · Orders · Schedule · Equipment · KPIs · Run · Plates.
 
+- **화면 = 모델**: 실행은 보고서와 같은 워밍업 5주 뒤 1–4주를 보여 준다(빈 공장에서 시작하지 않음, 날짜는 처음부터 세서 Day 36 부터).
+  모든 화면의 납기 준수율 · 리드타임(근무시간) · 부하율 · 바쁨 % 는 `src/analysis/kpi.py` 와 같은 정의이고, KPIs 화면에 이 실행과
+  보고서 숫자(30회 × 100주 평균 ± 95% CI, Stress 는 300주)를 나란히 보여 준다. 몇 주짜리 1회 실행은 표본 하나라 결론은 보고서 숫자로.
 - **Status**: 가운데 3D 공장(three.js) / 2D 평면도, 왼쪽 성과 · 공정 흐름, 오른쪽 조치 필요 알람 · 납기 임박 · 이벤트,
   아래 설비 상태 줄 · 재생 · 타임라인. 모든 패널이 같은 재생 시각을 따른다.
 - **3D 위 창**: Orders(주문 장부 + 주문별 공정 진행 · 부품 3D), Schedule(설비 · 사람 간트), Equipment(설비 · 작업자 카드),
@@ -59,7 +63,7 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 | 프린터 | LINK SL-600 2대, 판 600 × 600 mm, 예비 판 1 |
 | 출력시간 | 셋업 + 층수 × 리코팅 + 스캔 면적 ÷ 스캔 속도 (판 평균 약 40h). 셋업은 근무 구간 안에 끝날 때만 시작 |
 | 부품 · 레진 | SLA 주문 유형 6종, 레진 4종 (같은 레진끼리 한 판, 바뀌면 통 교체 1h) |
-| 판 확정 | 면적 70% 가 차거나 프린터가 비면 바로 |
+| 판 확정 | 면적 70% 가 차거나, 다음 부품이 판에 안 들어가거나(OVERFLOW), 프린터가 비면 바로 |
 | 수요 λ | Normal 8.25 / High Demand 9.81 / Stress 10.88 건/주 (프린터 부하율 80 / 92 / 97%) |
 | 납기 | 일반 4–10, 긴급(10%) 2–5 영업일 |
 | 작업자 | 작업배정 3 · 후공정 3 · 검사 1 · 정비 1, 월–금 09–18 |

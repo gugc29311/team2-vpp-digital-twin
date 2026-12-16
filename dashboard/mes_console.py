@@ -22,7 +22,7 @@ import html
 import json
 from pathlib import Path
 
-from dashboard.mes_data import QUEUE_ALERT
+from dashboard.mes_data import DUE_SOON_WORK_H, ON_TIME_GOOD, ON_TIME_WARN, QUEUE_ALERT
 from dashboard import replay3d_gl
 from dashboard.replay3d import DEFAULT_SPEEDS, _U, equipment_payload, load_layout, replay3d_html, site_payload
 
@@ -300,7 +300,7 @@ def console_html(frames, feed, states3d, stage_names, units, height=820, plan=No
         page3d = replay3d_html(states3d, frame_ms=400, height=h3d, palette=PALETTE_3D)
     page3d = page3d.replace("</head>", _3D_BRAND.replace("__FONT__", font_face_css()), 1)
     payload = {"frames": frames, "feed": feed, "stages": [s for s in stage_names], "units": units,
-               "colors": MES_STATE_COLORS, "inks": MES_STATE_INK, "feedColors": FEED_COLORS, "plan": plan, "views": views,
+               "colors": MES_STATE_COLORS, "inks": MES_STATE_INK, "feedColors": FEED_COLORS, "dueSoonH": DUE_SOON_WORK_H, "onTimeGood": ON_TIME_GOOD, "onTimeWarn": ON_TIME_WARN, "plan": plan, "views": views,
                "queueAlert": QUEUE_ALERT, "speeds": [list(v) for v in DEFAULT_SPEEDS],
                "pal": {"run": RUN, "wait": WAIT, "move": CHART["move"], "down": DOWN, "alert": ALERT,
                        "alertInk": ALERT_INK, "pm": PM, "ink": INK, "muted": MUTED}}
@@ -500,7 +500,7 @@ _CONSOLE = r"""<!doctype html>
 <div id="app">
 <div id="grid">
   <div class="col">
-    <div class="card"><div class="hd"><h3>Performance</h3><span>up to this time</span></div><div class="tiles" id="kpi"></div></div>
+    <div class="card"><div class="hd"><h3>Performance</h3><span>after warm-up · up to now</span></div><div class="tiles" id="kpi"></div></div>
     <div class="card scroll" style="flex:1"><div class="hd"><h3>Process flow</h3><span id="jobs"></span></div>
       <div id="flow"></div><div class="key" id="flowKey"></div></div>
   </div>
@@ -589,13 +589,13 @@ function draw(i) {
   const p = fr.label.split(' ');          // "Day 3 14:30 (Wed)"
   $('cd').textContent = `Day ${p[1]} · ${(p[3] || '').replace(/[()]/g, '')}`; $('ct').textContent = p[2];
   const k = fr.kpi;
-  const tone = v => v == null ? '' : v >= 0.95 ? '' : v >= 0.85 ? 'warn' : 'bad';
+  const tone = v => v == null ? '' : v >= P.onTimeGood ? '' : v >= P.onTimeWarn ? 'warn' : 'bad';   // [v0.8.3] mes_data constants
   const tile = (l, v, cls) => `<div class="tile"><div class="v num ${cls || ''}">${v}</div><div class="l">${l}</div></div>`;
   $('kpi').innerHTML =
     tile('On-time rate', `${pct(k[1])}<small>%</small>`, tone(k[1])) +
     tile('Urgent on-time', `${pct(k[6])}<small>%</small>`, tone(k[6])) +
-    tile(k[3] ? `In progress · <span class="bad">${k[3]} late</span>` : 'Orders in progress', `${k[2]}`) +
-    tile('Mean lead time', k[4] == null ? '–' : `${k[4].toFixed(1)}<small>h</small>`);
+    tile(k[3] ? `Open orders<br><span class="bad">${k[3]} past due</span>` : 'Open orders', `${k[2]}`) +
+    tile('Mean lead time<br>working hours', k[4] == null ? '–' : `${k[4].toFixed(1)}<small>h</small>`);
   const tot = fr.flow.reduce((s, r) => s + r[0] + r[1] + r[2], 0);
   $('jobs').textContent = tot + ' orders';
   const mx = Math.max(1, ...fr.flow.map(r => r[0] + r[1] + r[2]));
@@ -622,9 +622,11 @@ function draw(i) {
       `<span><span class="t">${esc(a.title)}</span><span class="d">${esc(a.detail)}</span></span>` +
       `<span class="s num">${dur > 0 ? fmtH(dur) : 'now'}</span></button>`;
   }).join('') : '<div class="clear"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="8" stroke="#C9CED4" stroke-width="1.4"/><path d="m5.5 9.2 2.3 2.3 4.7-4.9" stroke="#5A6270" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>All clear. Nothing needs action.</div>';
-  $('watch').innerHTML = fr.watch.length ? fr.watch.map(([id, urg, left, stage]) => {
-    const cls = left < 0 ? 'late' : left < 8 ? 'soon' : 'ok';
-    const txt = left < 0 ? fmtH(left) + ' late' : 'in ' + fmtH(left);
+  $('watch').innerHTML = fr.watch.length ? fr.watch.map(([id, urg, left, stage, wleft]) => {
+    // [v0.8.3] 'soon' by working hours left (due dates count working hours): Friday evening + 60 h = 0 working h
+    const wl = wleft == null ? left : wleft;
+    const cls = left < 0 ? 'late' : wl < P.dueSoonH ? 'soon' : 'ok';
+    const txt = left < 0 ? fmtH(left) + ' late' : 'in ' + fmtH(left) + (wleft != null && Math.abs(wleft - left) > 0.05 ? ` · ${fmtH(wleft)} working` : '');
     return `<div class="w-row"><span class="id num">${id}${urg ? '<em>URGENT</em>' : ''}</span><span class="tag num ${cls}">${txt}</span>` +
            `<span class="st">${stage}</span></div>`;
   }).join('') : '<div class="empty">No open orders</div>';
@@ -806,14 +808,16 @@ function renderWin() {
 
 // ---- equipment wall
 const KIND_NAME = { printer: 'SLA printer', washing: 'Washer', uv: 'UV curer', uv_curing: 'UV curer' };
-const PEOPLE_GROUPS = [['JA', 'Job assignment'], ['PP', 'Post-processing'], ['QI', 'Inspection & packing'], ['MT', 'Maintenance'], ['AMR', 'Transport robots']];
-function busyShare(segs, t, isUnit) {
-  let b = 0;
-  for (const g of segs || []) { if (g[isUnit ? 1 : 0] > t) break;
-    const s = isUnit ? g[1] : g[0], e = Math.min(t, (isUnit ? g[2] : g[1]) ?? t);
-    if (!isUnit || g[0] === 'Running' || g[0] === 'Setup') b += Math.max(0, e - s); }
-  return t > 0 ? b / t : 0;
+const PEOPLE_GROUPS = [['JA', 'Job assignment'], ['PO', 'Printer operators'], ['PP', 'Post-processing'], ['QI', 'Inspection & packing'],
+  ['PK', 'Packing'], ['MT', 'Maintenance'], ['AMR', 'Transport robots']];   // [v0.8.3] PO · PK added, others under 'Other staff'
+// [v0.8.3] jobs that started and ended between the previous frame and now (wash / UV loads ~10 min fall between 30-60 min frames)
+function doneSince(u, t) {
+  const t0 = cur > 0 ? F[cur - 1].t : t;
+  return t > t0 ? (VW.jobs[u] || []).filter(g => g[0] > t0 && g[1] != null && g[1] <= t).length : 0;
 }
+// [v0.8.3] busy % per frame from Python (mes_data.busy_series: same definition as the KPIs / Equipment tables, after the warm-up)
+function busyShare(name) { const v = (F[cur].busy || {})[name]; return v == null ? null : v; }
+const busyTxt = name => { const v = busyShare(name); return v == null ? 'busy –' : `busy ${(100 * v).toFixed(0)}%`; };
 function equipmentView(t) {
   const fr = F[cur];
   $('wSub').textContent = `at ${tClock(t)} · click a card for its schedule`;
@@ -828,10 +832,10 @@ function equipmentView(t) {
     return `<div class="ec ${hc ? 'hot' : ''}" style="--hc:${hc || 'transparent'}" data-u="${u}">` +
       `<div class="n">${u}<span>${KIND_NAME[VW.kinds[u]] || VW.kinds[u] || ''}</span></div>` +
       `<div class="s"><i style="background:${col};${st === 'Idle' ? 'box-shadow:inset 0 0 0 1px #C9CED4' : ''}"></i>${op ? 'Needs an operator' : st}</div>` +
-      `<div class="j" title="${esc(op ? op.join(' | ') : (job ? job[2] : ''))}">${op ? esc(op[0]) : job ? esc(job[2]) : '<span style="color:#9CA3AF">no job</span>'}</div>` +
+      `<div class="j" title="${esc(op ? op.join(' | ') : (job ? job[2] : ''))}">${op ? esc(op[0]) : job ? esc(job[2]) : doneSince(u, t) ? `<span style="color:#6B7280">${doneSince(u, t)} job(s) done since last frame</span>` : '<span style="color:#9CA3AF">no job</span>'}</div>` +
       `<div class="pb"><i style="width:${prog == null ? 0 : (100 * prog).toFixed(0)}%"></i></div>` +
       `<div class="f num"><span>${lay}${job ? (prog == null ? 'running' : `${lay ? '' : (100 * prog).toFixed(0) + '% · '}ends ${tClock(job[1])}`) : nx ? `next ${tClock(nx[0])}` : 'nothing scheduled'}</span>` +
-      `<span>busy ${(100 * busyShare(VW.phases[u], t, true)).toFixed(0)}%</span></div></div>`;
+      `<span>${busyTxt(u)}</span></div></div>`;
   };
   const personCard = p => {
     const job = segAt(VW.people[p], t), nx = nextAfter(VW.people[p], t);
@@ -841,7 +845,7 @@ function equipmentView(t) {
       `<div class="j">${job ? esc(job[2]) : '<span style="color:#9CA3AF">no task</span>'}</div>` +
       `<div class="pb"><i style="width:${prog == null ? 0 : (100 * prog).toFixed(0)}%"></i></div>` +
       `<div class="f num"><span>${job ? `ends ${tClock(job[1])}` : nx ? `next ${tClock(nx[0])}` : '–'}</span>` +
-      `<span>busy ${(100 * busyShare(VW.people[p], t, false)).toFixed(0)}%</span></div></div>`;
+      `<span>${busyTxt(p)}</span></div></div>`;
   };
   const pr = P.units.map((u, j) => [u, j]).filter(([u]) => VW.kinds[u] === 'printer');
   const ot = P.units.map((u, j) => [u, j]).filter(([u]) => VW.kinds[u] !== 'printer');
@@ -849,10 +853,14 @@ function equipmentView(t) {
   let h = grp('Printers', pr.length, pr.map(([u, j]) => unitCard(u, j)).join(''));
   if (ot.length) h += grp('Wash &amp; UV', ot.length, ot.map(([u, j]) => unitCard(u, j)).join(''));
   const ppl = Object.keys(VW.people).sort();
+  const seen = new Set();
   for (const [pre, name] of PEOPLE_GROUPS) {
-    const g = ppl.filter(p => p.startsWith(pre));
+    const g = ppl.filter(p => p.startsWith(pre) && !seen.has(p));
+    g.forEach(p => seen.add(p));
     if (g.length) h += grp(name, g.length, g.map(personCard).join(''));
   }
+  const rest = ppl.filter(p => !seen.has(p));
+  if (rest.length) h += grp('Other staff', rest.length, rest.map(personCard).join(''));
   $('wMain').innerHTML = `<div class="grps">${h}</div>`;
 }
 $('wMain').addEventListener('click', e => {
@@ -951,10 +959,15 @@ const PR_PLATES = {};
 PLATES.forEach(p => { if (p[2] && p[4] != null) (PR_PLATES[p[2]] = PR_PLATES[p[2]] || []).push(p); });
 Object.values(PR_PLATES).forEach(a => a.sort((x, y) => x[4] - y[4]));
 let selPlate = null, selFocus = null, pvFollow = true, pvLayer = 0, PV = null, buildsKey = '';
+// [v0.8.3] layers grow only while the printer is Running (p[11] = its Running intervals for this plate): 0 during setup /
+// vat change, paused out of hours when unattended printing is off. Fraction = Running time so far / total Running time
 function plateState(p, t) {
   if (p[4] == null || p[4] > t) return ['wait', 0];
-  if (p[5] == null || p[5] > t) return ['print', Math.min(1, (t - p[4]) / Math.max(1e-6, (p[5] ?? VW.end) - p[4]))];
-  return ['done', 1];
+  if (p[5] != null && p[5] <= t) return ['done', 1];
+  const segs = p[11] || [[p[10] == null ? p[4] : p[10], p[5] ?? VW.end]];
+  let tot = 0, got = 0;
+  for (const [a, b] of segs) { const e = b ?? VW.end; tot += Math.max(0, e - a); got += Math.max(0, Math.min(t, e) - a); }
+  return ['print', tot > 0 ? Math.min(1, got / tot) : 0];
 }
 const plateH = p => p[7] + SUPMM;
 const plateParts = p => p[9].map(q => q.slice(0, 8));
@@ -966,13 +979,18 @@ function buildsAt(t) {
     const list = PR_PLATES[u];
     let p = list.find(q => q[4] <= t && (q[5] == null || t < q[5]));
     if (p) { out[u] = { id: p[0], resin: p[1], side: SIDE, sup: SUPMM, parts: plateParts(p), built: plateState(p, t)[1] * plateH(p), done: false }; continue; }
+    // [v0.8.3] a finished plate stays on the printer only while Blocked (no empty platform). Otherwise the model swaps the
+    // platform at once and the plate waits off the printer, so a Waiting / Idle printer holds nothing
     const last = list.filter(q => q[5] != null && q[5] <= t).pop(), ph = phaseAt(u, t);
-    if (last && (ph === 'Blocked' || ph === 'Waiting')) out[u] = { id: last[0], resin: last[1], side: SIDE, sup: SUPMM, parts: plateParts(last), built: null, done: true };
+    if (last && ph === 'Blocked') out[u] = { id: last[0], resin: last[1], side: SIDE, sup: SUPMM, parts: plateParts(last), built: null, done: true };
   }
-  for (const u of P.units) {                     // washer / UV curer: the plate of the job running now
+  for (const u of P.units) {                     // washer / UV curer: only the parts of the load running now
     if (VW.kinds[u] === 'printer') continue;
-    const job = segAt(VW.jobs[u], t), p = job ? PLATE[String(job[2]).split(/[- ]/)[0]] : null;
-    if (p) out[u] = { id: p[0] + '@' + u, resin: p[1], side: SIDE, sup: SUPMM, parts: plateParts(p), built: null, done: true };
+    const job = segAt(VW.jobs[u], t), lid = job ? String(job[2]).split(' ')[0] : null, p = lid ? PLATE[lid.split('-')[0]] : null;
+    if (!p) continue;
+    const inLoad = new Set((VW.loads || {})[lid] || []);  // [v0.8.3] the model splits a plate into loads (≤10 wash / ≤15 UV), failed prints left out
+    const parts = inLoad.size ? p[9].filter(q => inLoad.has(q[9])).map(q => q.slice(0, 8)) : plateParts(p);
+    out[u] = { id: lid + '@' + u, resin: p[1], side: SIDE, sup: SUPMM, parts, built: null, done: true };
   }
   return out;
 }
@@ -1124,8 +1142,9 @@ function scheduleView(t) {
   const units = P.units.filter(u => wTab === 'all' || (wTab === 'printer' && VW.kinds[u] === 'printer') || (wTab === 'post' && VW.kinds[u] !== 'printer'));
   if (wTab !== 'people') units.forEach(u => rows.push({ id: u, unit: true }));
   if (wTab === 'all' || wTab === 'people') Object.keys(VW.people).sort().forEach(p => rows.push({ id: p, unit: false }));
-  let t0 = 0, t1 = end;
-  if (gRange === 'now') { t0 = Math.max(0, t - 36); t1 = Math.min(end, t0 + 96); t0 = Math.max(0, t1 - 96); }
+  const T0 = VW.start || 0;                 // [v0.8.3] end of the warm-up (not replayed)
+  let t0 = T0, t1 = end;
+  if (gRange === 'now') { t0 = Math.max(T0, t - 36); t1 = Math.min(end, t0 + 96); t0 = Math.max(T0, t1 - 96); }
   const W = Math.max(600, $('wMain').clientWidth - 36), LBL = 72, RH = 26, H = rows.length * RH + 28;
   const x = v => LBL + (W - LBL) * (v - t0) / Math.max(1e-6, t1 - t0);
   const lim = gFuture ? t1 : Math.min(t, t1);
@@ -1167,8 +1186,7 @@ function scheduleView(t) {
     if (r) {
       const segs = r.unit ? VW.phases[r.id] : VW.people[r.id];
       const g = selSeg.k != null ? segs[selSeg.k] : null;
-      const busy = (100 * busyShare(segs, t, r.unit)).toFixed(0);
-      side = `<div class="dh"><h3>${r.id}</h3><div class="m">${r.unit ? (KIND_NAME[VW.kinds[r.id]] || '') : 'worker'} · busy ${busy}% up to ${tClock(t)}</div></div>`;
+      side = `<div class="dh"><h3>${r.id}</h3><div class="m">${r.unit ? (KIND_NAME[VW.kinds[r.id]] || '') : 'worker'} · ${busyTxt(r.id)} up to ${tClock(t)}</div></div>`;
       if (g) {
         const a = r.unit ? g[1] : g[0], b = r.unit ? g[2] : g[1];
         const job = r.unit ? segAt(VW.jobs[r.id], a + 1e-6) : g;

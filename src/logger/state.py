@@ -111,6 +111,10 @@ def state_at(res, t):
     for unit, st in machines.items():
         if st in ("Running", "Setup") and _pauses_off_hours(res, unit) and not cal.is_open(t):
             machines[unit] = "Waiting"
+    # [v0.8.3] 사람 작업은 근무시간에만 진행 (START ~ END 사이의 밤 · 주말은 멈춘 상태). 예전에는 그 사이를 계속 '작업 중'으로 보여
+    #   밤 03:00 에도 후공정 · 수리 중인 작업자가 3D · 평면도에 나왔다
+    if res.cfg.USE_WORK_CALENDAR and not cal.is_open(t):
+        workers = dict.fromkeys(workers)
 
     queues = {"printer": 0, "washing": 0, "uv": 0}
     for kind, _ in queued:

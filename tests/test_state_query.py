@@ -108,7 +108,8 @@ def test_workers_and_load_queues_match_records(run_logic):
     for t in _sample_times(res):
         st = state_at(res, t)
         for w, task in st["workers"].items():
-            busy = any(p == w and a <= t < b for p, _, a, b, _ in res.log.person_busy)
+            # [v0.8.3] 사람 작업은 근무시간에만 진행 -> 점유 구간 안이라도 근무시간 밖이면 작업 없음
+            busy = any(p == w and a <= t < b for p, _, a, b, _ in res.log.person_busy) and res.calendar.is_open(t)
             assert (task is not None) == busy, (w, t, task)
         for machine, key in (("washing_machines", "washing"), ("uv_curing_machines", "uv")):
             n = sum(1 for m, a, b in res.load_queue if m == machine and a <= t and (b is None or t < b))

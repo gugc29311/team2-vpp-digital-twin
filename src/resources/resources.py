@@ -42,6 +42,7 @@ class EquipmentUnit:
         self.next_fail = rng.exponential(params["mtbf"]) if params else float("inf")
         self.log = []
         self.state, self.state_since = "Idle", 0.0      # 장비 상태 6종 [명세서 11절] — simulation._phase 가 갱신
+        self.run_at = None                              # [v0.8.3] 프린터 Setup -> Running 경계 시각 (simulation._settle_setup)
         self.resin = None                              # [v0.7.0] 프린터에 걸린 레진 (None = 아직 없음, 처음엔 교체 없이 장착)
 
     def due(self, now):

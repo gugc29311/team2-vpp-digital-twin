@@ -105,11 +105,24 @@ def batch_table(res):
     } for b in res.batches]
 
 
+def busy_intervals(res):
+    """
+    자원별 점유 구간 (자원, 시작, 끝, h). log.busy = 끝난 작업만이라, [v0.8.3] 실행이 끝날 때 아직 출력 중인 판도
+    [출력 시작, 종료 시각] 으로 넣는다 (예전에는 빠져서 짧은 실행의 프린터 부하율 · 가동률이 낮게 나왔다).
+    """
+    out = list(res.log.busy)
+    t1 = res.end_time
+    for b in res.batches:
+        if b.print_start is not None and b.print_end is None and b.print_start < t1:
+            out.append(("vpp_printers", b.print_start, t1, t1 - b.print_start))
+    return out
+
+
 def utilization(res):
     cfg, cal = res.cfg, res.calendar
     t0, t1 = measure_start(res), res.end_time
     busy_by = {}
-    for r, s, e, _ in res.log.busy:
+    for r, s, e, _ in busy_intervals(res):
         busy_by.setdefault(r, []).append((s, e))
     out = {}
     for name, cap in res.capacities.items():
@@ -262,7 +275,7 @@ def kpis(res):
     k.update({f"util_worker_{w}": v for w, v in worker_utilization(res).items()})
 
     # 프린터: 주당 출력시간, 부하율 ρ (정의 B = 주당 출력시간 / 유효 처리용량)
-    pbusy = sum(max(0.0, min(e, t1) - max(s, t0)) for r, s, e, _ in res.log.busy if r == "vpp_printers")
+    pbusy = sum(max(0.0, min(e, t1) - max(s, t0)) for r, s, e, _ in busy_intervals(res) if r == "vpp_printers")
     k["printer_busy_h_per_week"] = pbusy / weeks if weeks else nan
     capw = cfg.printer_capacity_h_per_week               # [v0.7.4] 프린터 대수에 비례해 맞춘 유효용량
     if capw:
@@ -455,7 +468,7 @@ def daily_table(res, day_h=24.0):
     wip = _level_series([(o.arrival_time, o.completed_time) for o in res.orders])
     que = _level_series([(b.closed_time, b.print_start) for b in res.batches if b.closed_time is not None])
     load_q = {name: _load_queue_series(res, machine) for machine, name in LOAD_MACHINES}
-    pr = [(s, e) for r, s, e, _ in res.log.busy if r == "vpp_printers"]
+    pr = [(s, e) for r, s, e, _ in busy_intervals(res) if r == "vpp_printers"]
     cap = res.capacities.get("vpp_printers", 0)
     rows, a = [], t0
     while a + 1e-9 < t1:

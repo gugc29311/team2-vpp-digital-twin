@@ -65,7 +65,9 @@ def _room_front(room):
 
 _U = 1 / M_PER_UNIT                                   # m -> 화면 단위
 # 시뮬레이션 설비 종류 -> 자동 연결할 장비 종류
-_AUTO_TYPE = {"printer": "sl600", "wash": "washer", "uv": "uv_curer"}
+# [v0.8.3] 빈 자리가 모자라면 다음 종류의 빈 장비 자리에 연결 (예전에는 프린터 5대 이상이면 방 가운데 기본 상자로 겹침).
+#   모델 설비 사양은 그대로 (SL-600 가정) — 자리만 빌려 그리고, 이름표 · 툴팁에 표시
+_AUTO_TYPE = {"printer": ("sl600", "sl1600", "sl2300"), "wash": ("washer",), "uv": ("uv_curer",)}
 
 
 def _p(p):
@@ -121,15 +123,17 @@ def equipment_payload(layout, units):
             used.add(sim)
         items.append({"id": m["id"], "type": m["type"], "x": round(x, 4), "z": round(z, 4), "rot": round(rot, 6),
                       "unit": unit, "simUnit": sim if unit >= 0 else None, "missing": sim if sim and unit < 0 else None,
-                      "auto": False})
+                      "auto": False, "borrowed": False})
     for u in units:
-        want = _AUTO_TYPE.get(_kind(u))
-        if u in used or not want:
+        wants = _AUTO_TYPE.get(_kind(u))
+        if u in used or not wants:
             continue
-        free = [it for it in items if it["unit"] < 0 and it["type"] == want and not it["missing"]]
-        if free:
-            free[0].update(unit=units.index(u), simUnit=u, auto=True)
-            used.add(u)
+        for want in wants:
+            free = [it for it in items if it["unit"] < 0 and it["type"] == want and not it["missing"]]
+            if free:
+                free[0].update(unit=units.index(u), simUnit=u, auto=True, borrowed=want != wants[0])
+                used.add(u)
+                break
     zones = []
     for z in layout.get("zones", []):                  # 예전 형식 (방 기준 주문 위치)
         x0, zf, side = _room_front(z["room"])
@@ -195,6 +199,10 @@ def _site_tracks(tracks, rooms, geo):
     return t
 
 
+AMR_HALF = (0.31, 0.24)        # [v0.8.3] 3D AMR 반 크기 (x, z) m — replay3d_gl.py 의 운반차 크기와 같음
+AMR_GAP = 0.75                  # 같은 문 앞 AMR 사이 간격 m
+
+
 DEFAULT_SPEEDS = ((1, "×1"), (2, "×2"), (5, "×5"), (10, "×10"))
 # 실시간 모드: 프레임 1장 = 1분 = 60초 동안 보여줌 -> ×1 = 현실 시간 그대로
 REALTIME_SPEEDS = ((1, "Real time ×1"), (10, "×10"), (60, "×60 (1 s = 1 min)"), (600, "×600 (1 s = 10 min)"))
@@ -211,6 +219,7 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
     units = list(states[0]["machines"])
     rooms = list(ROOM_LAYOUT)
     workers = list(states[0]["workers"])
+    amr_ids = list(states[0].get("amrs", {}))
     site = site_payload(layout, rooms)                   # 공장 그림 배치 (없으면 예전 방 배치)
     geo = site["geo"] if site else None
     if geo:
@@ -256,12 +265,47 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
             rdata.append([r["waiting"], r["processing"], text, hover])
 
         wpos = _site_worker_positions(s["workers"], rooms, geo) if geo else _worker_positions(s["workers"])
+        t_here = s["t"]
+        t_next = states[i + 1]["t"] if i + 1 < len(states) else t_here
+
+        def mv_frac(info):
+            """[v0.8.3] 이 프레임 ~ 다음 프레임 사이에 실제로 걷는 구간 (0–1). 없으면 None (= 예전처럼 프레임 간격 전체)."""
+            mv = info.get("mv")
+            if not mv or t_next <= t_here:
+                return None
+            f = lambda x: round(min(1.0, max(0.0, (x - t_here) / (t_next - t_here))), 4)
+            return [f(mv[0]), f(mv[1])]
         wdata = []
         for w in workers:
             info = s["workers"][w]
             x, y = wpos[w]
             wdata.append([round(x, 3), round(y, 3), 1 if info["task"] else 0, rooms.index(info["room"])
-                          if info["room"] in rooms else rooms.index("Corridor"), info["task"] or ""])
+                          if info["room"] in rooms else rooms.index("Corridor"), info["task"] or "", mv_frac(info)])
+        adata = []
+        for a_id, info in s.get("amrs", {}).items():           # [v0.8.3] AMR (문 앞 운반 로봇)
+            r = rooms.index(info["room"]) if info["room"] in rooms else rooms.index("Corridor")
+            if geo:                                             # 그 방 문 앞 복도 가운데 선 (3D 이동 경로와 같은 선)
+                g, cg = geo[rooms.index(info["room"])] if info["room"] in rooms else geo[r], geo[rooms.index("Corridor")]
+                cz = (cg["box"][1] + cg["box"][3]) / 2           # [v0.8.3] 예전 ± 0.45 m 는 폭 0.9 m 복도의 벽 위였음
+                k = amr_ids.index(a_id)
+                x0 = g["doorX"] if g.get("doorX") is not None else (cg["box"][0] + cg["box"][2]) / 2
+                x = min(cg["box"][2] - AMR_HALF[0], max(cg["box"][0] + AMR_HALF[0], x0 + AMR_GAP * (k - (len(amr_ids) - 1) / 2)))
+                z = cz
+            else:
+                x, z = wpos.get(a_id, (0.0, 0.0)) if a_id in wpos else (0.0, 0.0)
+            # 방 번호 = 복도: 모델의 AMR 은 복도를 따라 문 앞 사이만 오감 (1차원) -> 3D 경로도 복도 가운데 직선
+            adata.append([round(x, 3), round(z, 3), 1 if info["task"] else 0, rooms.index("Corridor"), info["task"] or "",
+                          mv_frac(info)])
+        if geo and len(adata) > 1:                             # [v0.8.3] 가까운 두 문(세척 · UV) 앞에서 AMR 끼리 겹치지 않게
+            cg = geo[rooms.index("Corridor")]["box"]
+            order = sorted(range(len(adata)), key=lambda j: adata[j][0])
+            for i1, i2 in zip(order, order[1:]):
+                if adata[i2][0] - adata[i1][0] < AMR_GAP:
+                    adata[i2][0] = round(adata[i1][0] + AMR_GAP, 3)
+            over = adata[order[-1]][0] - (cg[2] - AMR_HALF[0])
+            if over > 0:
+                for j in order:
+                    adata[j][0] = round(adata[j][0] - over, 3)
 
         frames.append({
             "t": round(s["t"], 6),
@@ -270,8 +314,10 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
             "l": s["label"],
             "k": [s["wip"], s["completed"], s["late"], round(s["resin_L"], 1)],
             "m": [_STATES.index(s["machines"][u]["state"]) for u in units],
-            "j": [s.get("jobs", {}).get(u, "") for u in units],          # 설비별 지금 작업 (이름표용)
+            "j": [s.get("jobs", {}).get(u, "") or (f"{s['done'][u]} job(s) done since last frame" if s.get("done", {}).get(u) else "")
+                  for u in units],                                # 설비별 지금 작업 (이름표용) [v0.8.3 + 사이에 끝난 작업]
             "w": wdata,
+            "a": adata,
             "r": rdata,
         })
 
@@ -291,6 +337,7 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
         "machines": [{"id": u, "x": mpos[u][0], "y": mpos[u][1], "kind": _kind(u)} for u in units],
         "equip": equipment_payload(layout, units),
         "workers": workers,
+        "amrs": amr_ids,
         "dayTicks": day_ticks,
         "frames": frames,
     }
@@ -976,7 +1023,7 @@ function addEquip(fr, pulse, T) {
       ? `<b>${e.id}</b> · ${t.name}<br>Not in model (no simulated unit linked)` +
         (e.missing ? `<br>layout.json sim_unit '${e.missing}' does not exist in this run` : '') + `<br>${dims}`
       : `<b>${e.simUnit}</b> = ${e.id} · ${t.name}<br>${st} (${D.states[si].label})` + (job ? `<br>Job: ${job}` : '') +
-        `<br>${dims}` + (e.auto ? '<br>(auto-linked: not set in layout.json)' : ''), 1);
+        `<br>${dims}` + (e.auto ? '<br>(auto-linked: not set in layout.json)' : '') + (e.borrowed ? '<br>(drawn in a spare bay of another type; model specs unchanged)' : ''), 1);
   });
 }
 
@@ -1155,6 +1202,9 @@ function recentJump(j, T) {      // 방금(시뮬레이션 30초 또는 화면 2
 function workerPos(fa, fb, j, a) {
   const A = fa.w[j], B = fb.w[j];
   if (a <= 0 || A[3] === B[3] && Math.hypot(A[0] - B[0], A[1] - B[1]) < 1e-6) return [A[0], A[1]];
+  // [v0.8.3] walk only during the model's own walk inside this frame step (A[5] = [start, end] as 0-1)
+  const mv = A[5];
+  if (mv && mv[1] > mv[0]) { if (a <= mv[0]) return [A[0], A[1]]; if (a >= mv[1]) return [B[0], B[1]]; a = (a - mv[0]) / (mv[1] - mv[0]); }
   if (A[3] === B[3]) return [A[0] + (B[0] - A[0]) * a, A[1] + (B[1] - A[1]) * a];
   // 다른 방으로 이동: 출발 -> 복도 -> 도착 (경로 길이에 비례)
   const P = route(A[3], 0, [A[0], A[1]], B[3], 0, [B[0], B[1]]);

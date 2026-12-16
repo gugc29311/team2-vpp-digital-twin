@@ -18,6 +18,7 @@ import pandas as pd
 from dashboard import data
 from dashboard.i18n import fmt_time
 from src.analysis.event_schema import transport_route
+from src.analysis.kpi import measure_start
 from src.utils.packing import pack
 from src.experiments.scenarios import LIMITS
 from src.model.config import SimConfig
@@ -108,9 +109,13 @@ RUN_SECTIONS = (
 RUN_KEYS = tuple(p["key"] for _, _, items in RUN_SECTIONS for p in items)
 
 
-def defaults():
-    """실행 화면 각 항목의 기본값 (config/parameters.py)."""
-    v = SimConfig.from_parameters().values
+def defaults(scenario=None):
+    """
+    실행 화면 각 항목의 기본값. scenario 생략 = config/parameters.py,
+    [v0.8.3] 프리셋(Rush Order · With Limits · Recommended · Cross Help)이면 그 프리셋을 얹은 값 — 예전에는 프리셋을 골라도
+    parameters.py 값(예: 긴급 비율 0.10)을 보여 주고 실제로는 0.30 으로 돌았다.
+    """
+    v = (SimConfig.from_parameters() if scenario is None else data.build_config(scenario, 1, 0, "FCFS")).values
     return {k: v[k] for k in RUN_KEYS}
 
 
@@ -137,15 +142,21 @@ def make_dist(kind, numbers, unit):
     return (name, *nums, unit) if unit else (name, *nums)
 
 
-def changed_overrides(values):
-    """화면 입력 {키: 값} -> 기본값과 다른 것만 (키 순서 고정 튜플 — 캐시 키로 사용)."""
-    base = defaults()
+def changed_overrides(values, scenario=None):
+    """화면 입력 {키: 값} -> 그 시나리오 · 프리셋의 기본값과 다른 것만 (키 순서 고정 튜플 — 캐시 키로 사용).
+    [v0.8.3] 프리셋 값과 비교하므로 프리셋 위에서 parameters.py 값으로 되돌리는 것도 덮어쓰기로 남는다."""
+    base = defaults(scenario)
     return tuple((k, values[k]) for k in RUN_KEYS if k in values and values[k] != base[k])
 
 
+# [v0.8.3] MES 콘솔은 워밍업 뒤의 공장을 보여 준다 (보고서 · main.py 와 같은 parameters.py WARMUP_TIME).
+#   예전(워밍업 0)에는 빈 공장에서 시작해 1주 실행의 납기 100% · 부하율 34% 처럼 보고서(67% · 80%)와 다른 숫자가 나왔다.
+WARMUP_WEEKS = int(round(SimConfig.from_parameters().WARMUP_TIME / 168))
+
+
 def build_config_ext(scenario, weeks, seed, rule, overrides=()):
-    """기존 data.build_config (시나리오·기간·시드·규칙) 위에 실행 화면의 덮어쓰기를 얹음."""
-    cfg = data.build_config(scenario, weeks, seed, rule)
+    """기존 data.build_config (시나리오·기간·시드·규칙, 워밍업 WARMUP_WEEKS) 위에 실행 화면의 덮어쓰기를 얹음."""
+    cfg = data.build_config(scenario, weeks, seed, rule, warmup_weeks=WARMUP_WEEKS)
     return cfg.replace(**dict(overrides)) if overrides else cfg
 
 
@@ -154,10 +165,84 @@ def run_ext(scenario, weeks, seed, rule, overrides=()):
                          verbose=False, keep_events=True).run()
 
 
+def open_windows(cal, s, e, open_end=False):
+    """[s, e] 를 근무 구간 조각 [(a, b), ...] 으로 (근무시간 밖은 뺌). open_end 면 마지막 조각의 끝 = None (진행 중)."""
+    out, cur = [], s
+    while cur < e - 1e-9:
+        if cal.is_open(cur):
+            nxt = min(e, cur + cal.left_in_window(cur))
+            out.append([cur, nxt])
+        else:
+            nxt = min(e, cur + cal.until_open(cur))
+        if nxt <= cur:
+            break
+        cur = nxt
+    if open_end and out and out[-1][1] >= e - 1e-9:
+        out[-1][1] = None
+    return out or [[s, None if open_end else e]]
+
+
+def _cum_share(segs, times, t0, measure):
+    """segs = [(시작, 끝)] (시각 순) -> times 마다 [t0, t] 점유 합 (measure(a, b) 로 잰 시간). 겹치지 않는 구간 가정."""
+    segs = sorted((max(a, t0), b) for a, b in segs if b > t0)
+    out, done, k = [], 0.0, 0
+    for t in times:
+        while k < len(segs) and segs[k][1] <= t:
+            done += measure(*segs[k])
+            k += 1
+        part = measure(segs[k][0], t) if k < len(segs) and segs[k][0] < t else 0.0
+        out.append(done + part)
+    return out
+
+
+def busy_series(res, times, people=None):
+    """
+    [v0.8.3] 프레임마다 설비 · 사람 바쁨 비율 (측정 시작 ~ t). KPIs · Equipment 표와 같은 정의:
+      설비 = (Running + Setup) / 가용시간 (무인운전 프린터 = 달력시간, 그 외 = 근무시간)  [kpi.unit_table]
+      작업자 = 개인 점유 근무시간 / 근무시간  [kpi.worker_utilization]
+      AMR = 운반 구간 / 달력시간 (Equipment 화면 AMR 표 'Driving share (calendar)')
+    예전 장비 벽은 설비 · 사람 모두 0 시부터 달력시간으로 나눠 표와 달랐다 (세척기 0.5% vs 2.1%).
+    """
+    cfg, cal, t0 = res.cfg, res.calendar, measure_start(res)
+    cal_h = lambda a, b: max(0.0, b - a)
+    work_h = lambda a, b: cal.work_hours(a, b) if b > a else 0.0
+    out = {}
+    for u in res.units:
+        segs = [(a, b) for n, st, a, b in res.machine_phases if n == u.name and st in ("Running", "Setup")]
+        by_cal = u.kind == "printer" and (not cfg.USE_WORK_CALENDAR or cfg.PRINTER_UNATTENDED)
+        m = cal_h if by_cal else work_h
+        busy = _cum_share(segs, times, t0, m)
+        out[u.name] = [round(b / m(t0, t), 4) if m(t0, t) > 0 else None for b, t in zip(busy, times)]
+    avail_w = [work_h(t0, t) for t in times]
+    for w in {w for ids in res.workers.values() for w in ids}:
+        segs = [(a, b) for w2, _, a, b, _ in res.log.person_busy if w2 == w]
+        busy = _cum_share(segs, times, t0, work_h)
+        out[w] = [round(b / av, 4) if av > 0 else None for b, av in zip(busy, avail_w)]
+    for r, segs in (people or {}).items():
+        if r in out:
+            continue
+        busy = _cum_share([(a, res.end_time if b is None else b) for a, b, _ in segs], times, t0, cal_h)
+        out[r] = [round(b / (t - t0), 4) if t > t0 else None for b, t in zip(busy, times)]
+    return out
+
+
+def pauses_off_hours(cfg, unit_name):
+    """근무시간 밖에 멈추는 설비인지 (simulation._pauses_off_hours 와 같은 규칙): 세척 · UV, 무인운전이 아닌 프린터."""
+    printer = data._unit_process(unit_name)[0] == "VPP Build"
+    return bool(cfg.USE_WORK_CALENDAR) and (not printer or not cfg.PRINTER_UNATTENDED)
+
+
 # ------------------------------------------------------------------ 현황 화면 (3D Replay 와 같은 시각)
 FEED_LIMIT = 14          # 프레임마다 보여 줄 최근 이벤트 수
 WATCH_LIMIT = 8          # 납기 위험 목록 길이
 QUEUE_ALERT = 10         # 단계 대기 주문이 이 수 이상이면 알람 (현황 화면 알람 패널 · 공정 흐름 주황) [v0.8.0]
+
+# [v0.8.3] 화면 기준값 — 색 · 경고에만 쓰는 화면용 값. 모델 입력도 보고서 값도 아님 (회사 목표가 나오면 여기만 바꿈)
+ON_TIME_GOOD = 0.95          # 납기 준수율 초록 기준 (= 화면 목표)
+ON_TIME_WARN = 0.85          # 이 밑이면 빨강
+UNLOAD_WAIT_WARN_H = 40.0    # 꺼내기 대기 합 h/주 경고
+DUE_SOON_WORK_H = 8.0        # 납기까지 남은 '근무시간' 이 이보다 적으면 'soon' (납기는 근무시간 기준)
+
 _STATE_COL = {"Processing": 0, "Waiting": 1, "Failed": 1, "Moving": 2}
 
 
@@ -210,8 +295,11 @@ def console_frames(res, times, states=None):
     times (3D Replay 프레임 시각과 같게) 마다 현황 화면 데이터.
       flow  : 단계별 [처리 중, 대기, 이동 중] 주문 수 (state_at 과 같은 규칙: 주문의 마지막 이벤트 기준.
               이동은 도착 공정의 단계로 셈)
-      kpi   : [완료, 납기 준수율(완료분), 진행 중, 지연 중(미완료·납기 지남), 평균 리드타임(달력 h, 완료분), 최근 24h 출하,
-               긴급 납기 준수율(완료분, 없으면 None), 지연 중 긴급] (뒤 2개 v0.8.0)
+      kpi   : [완료, 납기 준수율, 미완료 주문(공장 안 전체), 그중 납기 지남, 평균 리드타임(근무 h), 최근 24h 출하,
+               긴급 납기 준수율(없으면 None), 납기 지난 긴급] (뒤 2개 v0.8.0)
+              [v0.8.3] 납기 준수율 · 리드타임은 kpi.py 와 같은 정의: 측정 시작(워밍업 끝) 이후 접수한 주문만,
+              t 까지 끝난 주문 + 끝나지 않았는데 납기가 지난 주문(= 지연)을 분모로, 리드타임은 근무시간.
+              미완료 · 납기 지남 · 납기 위험 목록은 공장 안 주문 전체 (워밍업 중 접수분 포함)
       mach  : 설비별 상태 (장비 상태 6종 + Blocked)
       watch : 납기 위험 주문 [주문, 긴급, 납기까지 남은 h(음수 = 지남), 단계 이름]
       feed  : feed_events 목록에서 t 이전 마지막 번호 (+1)
@@ -221,8 +309,13 @@ def console_frames(res, times, states=None):
     orders = {o.order_id: o for o in res.orders}
     by_arrival = sorted(res.orders, key=lambda o: o.arrival_time)
     arrivals = [o.arrival_time for o in by_arrival]
-    done = sorted((o.completed_time, o) for o in res.orders if o.completed_time is not None)
+    done = sorted(((o.completed_time, o) for o in res.orders if o.completed_time is not None), key=lambda x: x[0])
     done_t = [t for t, _ in done]
+    t_meas = measure_start(res)                     # [v0.8.3] KPI 측정 시작 (kpi.py 와 같음)
+    measured = [o for o in by_arrival if o.arrival_time >= t_meas]
+    meas_arr = [o.arrival_time for o in measured]
+    lead_wh = {o.order_id: res.calendar.work_hours(o.arrival_time, o.completed_time)
+               for o in measured if o.completed_time is not None}
     feed_t = [f[0] for f in feed_events(res)]
     units = [u.name for u in res.units]
     machines = dict.fromkeys(units, "Idle")
@@ -233,6 +326,7 @@ def console_frames(res, times, states=None):
     frames = []
     cal = res.calendar
     unload = unload_start_times(res)
+    busy = busy_series(res, times, views_people(res))         # [v0.8.3] 장비 벽 바쁨 % (표와 같은 정의)
     for t in times:
         while k < n_ev and events[k].sim_time <= t + eps:
             e = events[k]
@@ -248,7 +342,8 @@ def console_frames(res, times, states=None):
                     route = transport_route(e.event)
                     if route is None:                       # 작업자 빈손 이동 등 — 주문 위치 그대로
                         continue
-                    where[oid] = (STAGE_OF[route[1]], 2)
+                    # [v0.8.3] 운반 중(Moving)만 이동, 운반이 끝나 도착 선반에 놓인 것(Waiting)은 대기 (3D 와 같은 규칙)
+                    where[oid] = (STAGE_OF[route[1]], 2 if e.state == "Moving" else 1)
                 elif e.process in STAGE_OF:
                     where[oid] = (STAGE_OF[e.process], _STATE_COL.get(e.state, 1))
         flow = [[0, 0, 0] for _ in STAGES]
@@ -259,33 +354,39 @@ def console_frames(res, times, states=None):
             flow[si][col] += 1
         # KPI (t 까지)
         nd = bisect_right(done_t, t + eps)
-        fin = [o for _, o in done[:nd]]
-        on_time = sum(o.completed_time <= o.due_date + eps for o in fin)
-        lead = sum(o.completed_time - o.arrival_time for o in fin) / nd if nd else None
         na = bisect_right(arrivals, t + eps)
         open_orders = [o for o in by_arrival[:na] if o.completed_time is None or o.completed_time > t + eps]
         late_open = sum(o.due_date < t - eps for o in open_orders)
         last24 = nd - bisect_right(done_t, t - 24 + eps)
-        fin_u = [o for o in fin if o.is_urgent]
-        on_time_u = sum(o.completed_time <= o.due_date + eps for o in fin_u)
         late_open_u = sum(o.is_urgent and o.due_date < t - eps for o in open_orders)
-        kpi = [nd, (on_time / nd) if nd else None, len(open_orders), late_open,
+        # 납기 준수율 · 리드타임: 측정 구간 주문만, kpi.on_time 과 같은 정의 [v0.8.3]
+        nm = bisect_right(meas_arr, t + eps)
+        fin = [o for o in measured[:nm] if o.completed_time is not None and o.completed_time <= t + eps]
+        late_m = [o for o in measured[:nm] if (o.completed_time is None or o.completed_time > t + eps)
+                  and o.due_date < t - eps]
+
+        def rate(fin_, late_):
+            n = len(fin_) + len(late_)
+            return sum(o.completed_time <= o.due_date + eps for o in fin_) / n if n else None
+        lead = sum(lead_wh[o.order_id] for o in fin) / len(fin) if fin else None
+        kpi = [nd, rate(fin, late_m), len(open_orders), late_open,
                round(lead, 2) if lead is not None else None, last24,
-               (on_time_u / len(fin_u)) if fin_u else None, late_open_u]
+               rate([o for o in fin if o.is_urgent], [o for o in late_m if o.is_urgent]), late_open_u]
         watch = sorted(open_orders, key=lambda o: o.due_date)[:WATCH_LIMIT]
         watch_rows = [[o.order_id, 1 if o.is_urgent else 0, round(o.due_date - t, 2),
-                       STAGES[where[o.order_id][0]][1][3:] if o.order_id in where else "Received"]
-                      for o in watch]
+                       STAGES[where[o.order_id][0]][1][3:] if o.order_id in where else "Received",
+                       round(cal.work_hours(t, o.due_date) if o.due_date > t else -cal.work_hours(o.due_date, t), 2)]
+                      for o in watch]                   # [v0.8.3] 끝 = 남은 근무시간 (납기 지남이면 음수)
         mach = []
         for u in units:
             st = machines[u]
-            if st in ("Running", "Setup") and data._unit_process(u)[0] != "VPP Build" and res.cfg.USE_WORK_CALENDAR \
-                    and not cal.is_open(t):
-                st = "Waiting"                  # state_at 과 같은 규칙: 근무시간 밖 세척·UV 는 멈춤
+            if st in ("Running", "Setup") and pauses_off_hours(res.cfg, u) and not cal.is_open(t):
+                st = "Waiting"                  # state_at 과 같은 규칙: 근무시간 밖 세척·UV (· 무인운전이 아닌 프린터) 는 멈춤
             mach.append(st)
         ops = printer_operator_status(res, t, unload, states=dict(zip(units, mach)))
         fr = {"t": round(t, 6), "label": fmt_time(t), "flow": flow, "kpi": kpi, "mach": mach,
-              "watch": watch_rows, "feed": bisect_right(feed_t, t + eps), "op": [ops.get(u, []) for u in units]}
+              "watch": watch_rows, "feed": bisect_right(feed_t, t + eps), "op": [ops.get(u, []) for u in units],
+              "busy": {r: v[len(frames)] for r, v in busy.items()}}
         if states is not None:
             st = states[len(frames)]
             occ = {}
@@ -316,7 +417,9 @@ def order_status(o, t_end):
 
 
 def orders_frame(res):
+    """주문 표. _measured = 측정 구간(워밍업 뒤) 접수 — KPI 와 같은 주문 [v0.8.3]."""
     ob = _order_batches(res)
+    t_meas = measure_start(res)
     rows = []
     for o in res.orders:
         bs = ob.get(o.order_id, [])
@@ -324,7 +427,10 @@ def orders_frame(res):
             "Order": o.order_id, "Priority": o.priority.title(), "Status": order_status(o, res.end_time),
             "Stage now": o.current_process or "-", "Arrived": fmt_time(o.arrival_time), "Due": fmt_time(o.due_date),
             "Shipped": fmt_time(o.completed_time) if o.completed_time is not None else "",
-            "Lead time (h)": round(o.completed_time - o.arrival_time, 2) if o.completed_time is not None else None,
+            # [v0.8.3] 리드타임은 보고서 기준 근무시간, 달력 시간은 보조
+            "Lead time (working h)": (round(res.calendar.work_hours(o.arrival_time, o.completed_time), 2)
+                                      if o.completed_time is not None else None),
+            "Lead time (calendar h)": round(o.completed_time - o.arrival_time, 2) if o.completed_time is not None else None,
             "Slack at finish (h)": round(o.due_date - o.completed_time, 2) if o.completed_time is not None else None,
             "Qty": o.quantity, "Reprints": o.reworks,
             "Part type": part_name(res.cfg, o.product_id),
@@ -334,7 +440,7 @@ def orders_frame(res):
                            if o.area_mm2 and o.height_mm else "")),
             "Area (mm²)": round(o.area_mm2, 0) if o.area_mm2 else None,
             "Plates": " ".join(b for b, _ in bs), "Printer": " ".join(dict.fromkeys(p for _, p in bs)),
-            "_arrival": o.arrival_time, "_due": o.due_date,
+            "_arrival": o.arrival_time, "_due": o.due_date, "_measured": o.arrival_time >= t_meas,
         })
     return pd.DataFrame(rows)
 
@@ -445,7 +551,7 @@ def plate_capacity(cfg, width_mm, depth_mm, height_mm, gap=None):
     같은 부품만 올릴 때 플레이트 1장 기준 (VPP 모델 규칙으로):
       grid     : 격자로 실제 놓을 수 있는 개수 (간격 gap, 회전 중 더 많은 쪽)
       by_rule  : 모델 배치 규칙 (면적 합이 플레이트 x 채움률 S 에 도달하면 확정) 으로 묶이는 개수
-      build_h  : 한 장 출력시간 [h] (높이로 결정 — 개수와 무관)
+      build_h  : 한 장 출력시간 [h] (셋업 + 층수 × 리코팅 + 레이저 스캔. [v0.8.3] 스캔은 부품 면적에 비례하므로 개수에 따라 늘어남)
     """
     side = plate_side_mm(cfg)
     if not side:
@@ -558,10 +664,13 @@ def printer_operator_status(res, t, unload=None, states=None):
     out = {}
     for p in printers:
         why = []
-        for b in res.batches:
-            if b.printer == p and b.print_end is not None and b.print_end <= t < unload.get(b.batch_id, float("inf")):
-                why.append(f"{b.batch_id} finished {t - b.print_end:.1f} h ago — waiting to be unloaded")
         st = states.get(p, "Idle")
+        # [v0.8.3] 프린터가 이미 다음 판을 셋업 · 출력 중이면 끝난 판은 프린터 밖(빈 플랫폼으로 바꿈)이라 프린터 경고로 띄우지 않음
+        #   (예전에는 '작업자 필요' 가 Setup 상태를 가렸다). 꺼내기 대기 시간 통계(operator_wait_stats)는 그대로
+        if st not in ("Setup", "Running"):
+            for b in res.batches:
+                if b.printer == p and b.print_end is not None and b.print_end <= t < unload.get(b.batch_id, float("inf")):
+                    why.append(f"{b.batch_id} finished {t - b.print_end:.1f} h ago — waiting to be unloaded")
         if st == "Blocked":
             why.append("holding a finished build — no empty platform")
         elif st in ("Idle", "Waiting") and queued and not is_open:
@@ -619,8 +728,8 @@ def order_stage_breakdown(res, oid):
             cur = None
         elif e.process == "Transport":
             route = transport_route(e.event)
-            if route is not None:
-                cur = (STAGE_OF[route[1]], 2)
+            if route is not None:                    # [v0.8.3] 운반 중만 이동, 도착 선반에서 기다리면 대기
+                cur = (STAGE_OF[route[1]], 2 if e.state == "Moving" else 1)
         elif e.process in STAGE_OF:
             cur = (STAGE_OF[e.process], _STATE_COL.get(e.state, 1))
         if cur is not None and nxt is not None:
@@ -653,6 +762,38 @@ def _step_key(e):
     return None
 
 
+def views_people(res):
+    """작업자 · AMR 작업 구간 {자원: [[시작, 끝(None = 진행 중), 내용], ...]} (일정 간트 · 장비 벽)."""
+    unit_set = {u.name for u in res.units}
+    # 작업자 · AMR: 자원 이름이 붙은 START ~ END (대기열 이름은 '_' 가 들어 있어 제외)
+    opened, people = {}, {}
+    for e in res.log.events:
+        r = e.resource
+        if e.entity_type == "MACHINE" or not r or r in unit_set or "_" in r:
+            continue
+        if e.event.endswith("_START"):
+            opened[(r, e.entity_id, e.event[:-6])] = e.sim_time
+        elif e.event.endswith("_END"):
+            s = opened.pop((r, e.entity_id, e.event[:-4]), None)
+            if s is not None and e.sim_time > s:
+                what = e.event[:-4].replace("_", " ").title()
+                people.setdefault(r, []).append([_r(s), _r(e.sim_time), f"{what} · {e.entity_id}"])
+    for (r, ent, pre), s in opened.items():
+        people.setdefault(r, []).append([_r(s), None, f"{pre.replace('_', ' ').title()} · {ent}"])
+    # [v0.8.3] 사람 작업은 근무시간에만 진행: START ~ END 를 근무 구간으로 나눔 (밤 · 주말에 작업 막대 · 'Busy' 가 나오지 않게)
+    if res.cfg.USE_WORK_CALENDAR:
+        cal, t_end = res.calendar, res.end_time
+        for r, segs in people.items():
+            if r.startswith("AMR"):                # [v0.8.3] AMR 은 달력시간으로 움직임 (근무 구간으로 자르지 않음)
+                continue
+            people[r] = [[_r(a), None if (b is None and e is None) else _r(b), lbl]
+                         for s, e, lbl in segs
+                         for a, b in open_windows(cal, s, t_end if e is None else e, open_end=e is None)]
+    for v in people.values():
+        v.sort(key=lambda x: x[0])
+    return people
+
+
 def views_payload(res):
     """
     현황 콘솔의 창 3개(주문 장부 · 일정 간트 · 장비 월)가 재생 시각에 맞춰 그릴 데이터.
@@ -669,23 +810,8 @@ def views_payload(res):
         if e > s:
             phases[name].append([state, _r(s), _r(e)])
     jobs = {u: [[_r(s), _r(e), lbl] for s, e, lbl in segs] for u, segs in data.unit_jobs(res).items()}
-    # 작업자 · AMR: 자원 이름이 붙은 START ~ END (대기열 이름은 '_' 가 들어 있어 제외)
-    opened, people = {}, {}
-    for e in res.log.events:
-        r = e.resource
-        if e.entity_type == "MACHINE" or not r or r in unit_set or "_" in r:
-            continue
-        if e.event.endswith("_START"):
-            opened[(r, e.entity_id, e.event[:-6])] = e.sim_time
-        elif e.event.endswith("_END"):
-            s = opened.pop((r, e.entity_id, e.event[:-4]), None)
-            if s is not None and e.sim_time > s:
-                what = e.event[:-4].replace("_", " ").title()
-                people.setdefault(r, []).append([_r(s), _r(e.sim_time), f"{what} · {e.entity_id}"])
-    for (r, ent, pre), s in opened.items():
-        people.setdefault(r, []).append([_r(s), None, f"{pre.replace('_', ' ').title()} · {ent}"])
-    for v in people.values():
-        v.sort(key=lambda x: x[0])
+    loads = load_parts(res)
+    people = views_people(res)
     # 주문별 단계
     by_order = {}
     for e in res.log.events:
@@ -726,7 +852,7 @@ def views_payload(res):
                         _r(getattr(o, "height_mm", None)), _r(getattr(o, "area_mm2", None))] for o in res.orders}
     for row in orders:
         row.append(geo.get(row[0]))
-    return {"end": _r(res.end_time), "units": units, "kinds": kinds, "phases": phases, "jobs": jobs,
+    return {"end": _r(res.end_time), "start": _r(measure_start(res)), "units": units, "kinds": kinds, "phases": phases, "jobs": jobs, "loads": loads,
             "people": people, "orders": orders, **plates_payload(res)}
 
 
@@ -743,18 +869,52 @@ def part_dims(p):
     return s, s, p.height_mm
 
 
+def layer_start(res, b):
+    """[v0.8.3] 판의 층 출력이 시작되는 시각 = 셋업(· 통 교체) 이 끝나는 때 (simulation 의 run_at 과 같은 계산). 없으면 None."""
+    if b.print_start is None:
+        return None
+    cfg, setup = res.cfg, float(getattr(b, "setup_time", 0.0) or 0.0)
+    attended = cfg.USE_WORK_CALENDAR and not cfg.PRINTER_UNATTENDED
+    return res.calendar.add_work_hours(b.print_start, setup) if attended else b.print_start + setup
+
+
+def load_parts(res):
+    """[v0.8.3] 세척 · UV 로드 -> 그 로드에 든 부품 ID (모델의 처리 시작 이벤트 'parts=...').
+    모델은 판을 로드(세척 ≤ WASH_LOAD_CAP, UV ≤ UV_LOAD_CAP)로 나누고 출력 불량 부품은 빼므로, 설비 3D 에는 이 부품만 그린다."""
+    out = {}
+    for e in res.log.events:
+        if e.entity_type == "LOAD" and e.event.endswith("_START") and (e.detail or "").startswith("parts="):
+            out.setdefault(e.entity_id, e.detail[6:].split(","))
+    return out
+
+
+def plate_running(res):
+    """[v0.8.3] 판 -> 프린터가 그 판을 Running 한 구간 [[시작, 끝], ...] (machine_phases). 층은 이 구간에만 쌓임."""
+    out = {}
+    for b in res.batches:
+        if b.print_start is None or not b.printer:
+            continue
+        end = res.end_time if b.print_end is None else b.print_end
+        segs = [[_r(max(s, b.print_start)), _r(min(e, end))] for n, st, s, e in res.machine_phases
+                if n == b.printer and st == "Running" and e > b.print_start and s < end]
+        out[b.batch_id] = segs
+    return out
+
+
 def plates_payload(res):
     """
     빌드 플레이트(배치)별 부품 배치 · 층 수 [v0.8.1] — 콘솔의 Plates 창 · 주문 상세 부품 미리보기 · 3D 프린터 안 출력 모습.
       plates = [[판, 레진, 프린터, 확정, 출력 시작, 출력 끝, 층 수, 최고 높이 mm, 긴급,
-                 [[주문, 종류, x, y, 가로, 세로, 높이, 회전, 재출력], ...]], ...]  (x, y = 판 왼쪽 아래 기준 mm)
+                 [[주문, 종류, x, y, 가로, 세로, 높이, 회전, 재출력], ...], 층 출력 시작], ...]  (x, y = 판 왼쪽 아래 기준 mm)
       배치는 모델과 같은 계산(plate_layout · src/utils/packing.py)이라 모델이 확인한 배치와 같다.
-      층 수 = (서포트 SUPPORT_MM + 최고 높이) / LAYER_THICKNESS_MM. 출력 시작 ~ 끝 사이 층은 시간에 비례한다고 보고 그림.
+      [v0.8.3] 층 수 = 모델과 같은 ceil(최고 높이 / LAYER_THICKNESS_MM) (화면용 서포트 SUPPORT_MM 은 그림에만, 층 수에 넣지 않음).
+      층 출력 시작 = 셋업(· 통 교체)이 끝나는 시각 (모델의 Setup -> Running 경계). 그 뒤 ~ 출력 끝 사이 층은 시간에 비례해 그림.
       catalog = {종류: [이름, 레진]}, plateSide = 판 한 변 mm, layerMm = 층 두께, supportMm = 서포트 높이.
     """
     cfg = res.cfg
     side = plate_side_mm(cfg) or 600.0
     layer = float(getattr(cfg, "LAYER_THICKNESS_MM", None) or 0.1)
+    running = plate_running(res)
     plates = []
     for b in res.batches:
         if not b.parts or b.closed_time is None:
@@ -766,10 +926,13 @@ def plates_payload(res):
         for p, (w, d, h), r in zip(b.parts, dims, lay):
             rot = int(r["placed"] and abs(r["w"] - w) > 1e-6)
             parts.append([p.order.order_id, p.order.product_id, _r(r["x"]), _r(r["y"]), _r(r["w"]), _r(r["d"]), _r(h),
-                          rot, int(p.gen > 0)])
+                          rot, int(p.gen > 0), p.part_id])
         top = max(h for _, _, h in dims)
+        n_layers = math.ceil(round(b.max_height / layer, 9)) if getattr(b, "max_height", None) else \
+            math.ceil(round(top / layer, 9))
         plates.append([b.batch_id, b.material, getattr(b, "printer", None), _r(b.closed_time), _r(b.print_start),
-                       _r(b.print_end), int(math.ceil((top + SUPPORT_MM) / layer - 1e-9)), _r(top),
-                       int(bool(getattr(b, "urgent", False)) or any(p.order.is_urgent for p in b.parts)), parts])
+                       _r(b.print_end), int(n_layers), _r(top),
+                       int(bool(getattr(b, "urgent", False)) or any(p.order.is_urgent for p in b.parts)), parts,
+                       _r(layer_start(res, b)), running.get(b.batch_id) or None])
     cat = {k: [v.get("name", k), v.get("resin", "")] for k, v in (cfg.PART_CATALOG or {}).items()}
     return {"plates": plates, "catalog": cat, "plateSide": _r(side), "layerMm": layer, "supportMm": SUPPORT_MM}

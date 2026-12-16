@@ -719,9 +719,13 @@ function drawWall(fa) {
     x.fillStyle = k === 2 && v > 0 ? '#C62828' : '#23272D'; x.font = `700 56px ${FONT}`; x.fillText(String(v), 44 + k * 330, 186); });
   x.fillStyle = '#FFFFFF'; x.fillRect(24, 224, 470, 330); x.fillRect(518, 224, 482, 330);
   x.fillStyle = '#6B737D'; x.font = `600 22px ${FONT}`; x.fillText('Machines', 44, 258); x.fillText('Queue by room', 538, 258);
-  SIM.slice(0, 6).forEach((s, k) => { const st = D.states[fa.m[s.unit]], col = LED[st.key] || LED.Idle, y = 300 + k * 42;
-    x.fillStyle = '#23272D'; x.font = `700 24px ${FONT}`; x.fillText(s.name, 44, y);
-    x.fillStyle = col; x.fillRect(200, y - 22, 150, 30); x.fillStyle = ink(col); x.font = `600 20px ${FONT}`; x.fillText(st.key, 212, y); });
+  // [v0.8.3] every simulated unit (was the first 6 only): 1 column up to 6, then 2 or 3 columns with smaller rows
+  const nS = SIM.length, cols = nS <= 6 ? 1 : nS <= 14 ? 2 : 3, rowsN = Math.ceil(nS / cols), rh = Math.min(42, 252 / Math.max(1, rowsN)), cw = 450 / cols;
+  SIM.forEach((s, k) => { const st = D.states[fa.m[s.unit]], col = LED[st.key] || LED.Idle, cx = 44 + Math.floor(k / rowsN) * cw, y = 300 + (k % rowsN) * rh;
+    const fs = Math.max(12, Math.round(rh * 0.57));
+    x.fillStyle = '#23272D'; x.font = `700 ${fs}px ${FONT}`; x.fillText(s.name, cx, y);
+    const bw = cols === 1 ? 150 : cw - 90; x.fillStyle = col; x.fillRect(cx + (cols === 1 ? 156 : 70), y - rh * 0.52, bw, rh * 0.72);
+    x.fillStyle = ink(col); x.font = `600 ${Math.max(11, fs - 4)}px ${FONT}`; x.fillText(st.key, cx + (cols === 1 ? 168 : 76), y); });
   D.rooms.filter(r => !r.corridor).slice(0, 7).forEach((r, k) => { const [wait, proc] = fa.r[D.rooms.indexOf(r)] || [0, 0], y = 296 + k * 36;
     x.fillStyle = '#4A515B'; x.font = `600 19px ${FONT}`; x.fillText(r.label.split(' (')[0].slice(0, 14), 538, y);
     x.fillStyle = '#5A6270'; x.fillRect(720, y - 16, Math.min(260, proc * 26), 18);
@@ -972,7 +976,7 @@ if (E) E.items.forEach(e => {
     SIM.push({ unit: e.unit, g, L, t, e, name: e.simUnit, short: t.short });
     namePlate(g, t, e.simUnit, t.short);
     tipFn = () => { const s = stOf(e.unit), job = (cur.fa.j || [])[e.unit] || '';
-      return `<b>${e.simUnit}</b> = ${e.id} · ${t.name}<br>${s.key} (${s.label})` + (job ? `<br>Job: ${job}` : '') + `<br>${dims}` + (e.auto ? '<br>(auto-linked: not set in layout.json)' : ''); };
+      return `<b>${e.simUnit}</b> = ${e.id} · ${t.name}<br>${s.key} (${s.label})` + (job ? `<br>Job: ${job}` : '') + `<br>${dims}` + (e.auto ? '<br>(auto-linked: not set in layout.json)' : '') + (e.borrowed ? '<br>(drawn in a spare bay of another type; model specs unchanged)' : ''); };
   } else if (off) {
     tipFn = () => `<b>${e.id}</b> · ${t.name}<br>` + (VPP_TYPES.has(e.type) ? 'Not in model: the simulation covers one resin cell (machines with a roof name plate)'
       : 'Not in model: other process line, layout only') + (e.missing ? `<br>layout.json sim_unit '${e.missing}' does not exist in this run` : '') + `<br>${dims}`;
@@ -1079,11 +1083,16 @@ function pathPos(P, a) {
   }
   return P[P.length - 1];
 }
-function workerPos(fa, fb, j, a) {
-  const A = fa.w[j], B = fb.w[j];
+// [v0.8.3] walk only during the model's own walk inside this frame step (A[5] = [start, end] as 0-1 of the step)
+function moverPos(A, B, a) {
+  if (!A || !B) return [A ? A[0] : 0, A ? A[1] : 0, false];
   if (a <= 0 || (A[3] === B[3] && Math.hypot(A[0] - B[0], A[1] - B[1]) < 1e-6)) return [A[0], A[1], false];
-  return [...pathPos(route(A[3], [A[0], A[1]], B[3], [B[0], B[1]]), a), true];
+  const mv = A[5];
+  let k = a;
+  if (mv && mv[1] > mv[0]) { if (a <= mv[0]) return [A[0], A[1], false]; if (a >= mv[1]) return [B[0], B[1], false]; k = (a - mv[0]) / (mv[1] - mv[0]); }
+  return [...pathPos(route(A[3], [A[0], A[1]], B[3], [B[0], B[1]]), k), true];
 }
+function workerPos(fa, fb, j, a) { return moverPos(fa.w[j], fb.w[j], a); }
 const H_PERSON = 1720 * MM;
 const WORKERS = D.workers.map((id, j) => {
   const g = new THREE.Group(), s = H_PERSON;
@@ -1098,6 +1107,21 @@ const WORKERS = D.workers.map((id, j) => {
   hit.userData.tip = () => `<b>${id}</b> · ${(cur.fa.w[j] || [])[4] || 'idle (no task)'}`; hit.userData.prio = 3; pick.push(hit);
   const L = label('p', id, 0, 0, 0);
   return { g, shirt, L, legL, legR };
+});
+// [v0.8.3] AMRs (transport robots) — low cart with a lamp, grey idle / dark when carrying
+const AMRS = (D.amrs || []).map((id, j) => {
+  const g = new THREE.Group();
+  const body = own(C.idle, { r: 0.5 });
+  const base = mesh(BOX, body); base.scale.set(0.62, 0.26, 0.48); base.position.y = 0.17; g.add(base);
+  const top = mesh(BOX, mat('#E9ECEF', { r: 0.4 })); top.scale.set(0.56, 0.03, 0.42); top.position.y = 0.315; g.add(top);
+  for (const [dx, dz] of [[-0.24, -0.2], [0.24, -0.2], [-0.24, 0.2], [0.24, 0.2]]) {
+    const w = mesh(CYL, mat('#2B3036')); w.scale.set(0.09, 0.05, 0.09); w.rotation.x = Math.PI / 2; w.position.set(dx, 0.05, dz); g.add(w); }
+  const lamp = mesh(SPH, own('#9AA1AA')); lamp.scale.setScalar(0.06); lamp.position.set(0.24, 0.36, 0); g.add(lamp);
+  world.add(g);
+  const hit = mesh(BOX, new THREE.MeshBasicMaterial({ visible: false }), false); hit.scale.set(0.7, 0.5, 0.6); hit.position.y = 0.25; g.add(hit);
+  hit.userData.tip = () => `<b>${id}</b> · ${((cur.fa.a || [])[j] || [])[4] || 'parked (no task)'}`; hit.userData.prio = 3; pick.push(hit);
+  const L = label('p', id, 0, 0, 0);
+  return { g, body, lamp, L };
 });
 const MAX_ORDERS = 900, OS = 0.13, OGAP = 0.18;
 const orders = new THREE.InstancedMesh(BOX, new THREE.MeshStandardMaterial({ roughness: 0.6 }), MAX_ORDERS);
@@ -1159,6 +1183,16 @@ function update(ts) {
     const sw = moving && playing ? Math.sin(performance.now() / 110) * 0.35 : 0;
     w.legL.rotation.x = sw; w.legR.rotation.x = -sw;
     w.L.p.set(x, H_PERSON + 0.08, z);
+  });
+  AMRS.forEach((m, j) => {
+    const A = (fa.a || [])[j], B = (fb.a || [])[j];
+    if (!A) { m.g.visible = false; m.L.show = false; return; }
+    const [x, z] = moverPos(A, B, a);
+    m.g.visible = true; m.L.show = true; m.g.position.set(x, 0, z);
+    const busy = A[2] === 1;
+    m.body.color.set(busy ? WORKER_BUSY : C.idle);
+    m.lamp.material.color.set(busy ? '#E9ECEF' : '#9AA1AA');
+    m.L.p.set(x, 0.55, z);
   });
   if (i !== lastFrame) {
     placeOrders(fa);

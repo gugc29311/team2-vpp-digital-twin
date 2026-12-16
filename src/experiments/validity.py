@@ -2,7 +2,7 @@
 """
 타당성 점검 [v0.7.4]: 모델 출력이 공개 자료 · 단순 계산과 맞는지 한 번에 확인한다.
 
-  1) 출력 속도 g/h   : 판마다 (레진 g) / (출력시간 - 셋업) -> 공개 600–800 mm급 SLA 75–220 g/h 와 비교
+  1) 출력 속도 g/h   : 판마다 (레진 g) / (출력시간 - 셋업) -> 공개 600 mm급 SLA 75–180 g/h 와 비교 [v0.8.3: parameters · 테스트 · 근거표와 같은 범위로]
                        레진 밀도 1.1 g/cm³ 가정 (일반 SLA 레진 1.05–1.2)
   2) 층당 시간       : 판마다 (출력시간 - 셋업) / 층수 -> 링크솔루션 범퍼 사례 51 h / 4,701층 = 약 39 s/층과 비교
                        (사례는 SL-1600/2300 대형기라 같은 규모인지만 봄)
@@ -21,7 +21,7 @@ from src.model.config import SimConfig
 from src.model.simulation import VPPSimulation
 
 RESIN_G_PER_CM3 = 1.1
-PUBLIC_G_PER_H = (75, 220)          # 600–800 mm급 SLA 사양서 범위 (근거표 3절)
+PUBLIC_G_PER_H = (75, 180)          # 600 mm급 SLA 사양서 범위 (근거표 3절 · parameters.py · test_scan_build_time). 220 = 링크 카탈로그 속도로 계산한 값
 BUMPER_S_PER_LAYER = 51 * 3600 / 4701
 
 

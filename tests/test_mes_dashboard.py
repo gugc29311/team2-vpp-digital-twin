@@ -228,3 +228,46 @@ def test_console_windows_and_3d_tools():
     for key in ('data-w="orders"', 'data-w="schedule"', 'data-w="equipment"', "id=\\\"vTour\\\"", "id=\\\"tWalls\\\"",
                 "id=\\\"tFlow\\\"", "id=\\\"zones\\\""):
         assert key in page, key
+
+
+def test_plates_payload_matches_batches():
+    """[v0.8.1] Plates 창 데이터: 확정된 판마다 1개, 부품은 판 안에 겹침 없이, 층 수 = (서포트 + 최고 높이) / 층 두께."""
+    import math
+    from dashboard import mes_data as M
+    res = M.run_ext("Stress", 3, 42, "FCFS")
+    v = M.views_payload(res)
+    closed = [b for b in res.batches if b.parts and b.closed_time is not None]
+    assert [p[0] for p in v["plates"]] == [b.batch_id for b in closed]
+    side, layer, sup = v["plateSide"], v["layerMm"], v["supportMm"]
+    assert side == math.sqrt(res.cfg.BUILD_PLATE_AREA_MM2) and layer == res.cfg.LAYER_THICKNESS_MM
+    for p, b in zip(v["plates"], closed):
+        assert p[1] == b.material and p[2] == getattr(b, "printer", None) and len(p[9]) == len(b.parts)
+        assert p[7] == max(q[6] for q in p[9]) and p[6] == math.ceil((p[7] + sup) / layer - 1e-9)
+        boxes = [(q[2], q[3], q[2] + q[4], q[3] + q[5]) for q in p[9]]
+        for x0, y0, x1, y1 in boxes:                       # 모델이 확인한 배치라 모두 판 안
+            assert x0 is not None and 0 <= x0 and 0 <= y0 and x1 <= side + 1e-6 and y1 <= side + 1e-6
+        for i, a in enumerate(boxes):
+            for c in boxes[i + 1:]:
+                assert a[2] <= c[0] + 1e-6 or c[2] <= a[0] + 1e-6 or a[3] <= c[1] + 1e-6 or c[3] <= a[1] + 1e-6
+        for q in p[9]:                                     # 가로 x 세로 = 부품 면적 (회전해도 같음)
+            part = next(x for x in b.parts if x.order.order_id == q[0])
+            assert abs(q[4] * q[5] - part.area_mm2) < 0.01 * part.area_mm2 and q[1] in v["catalog"]
+    for o in v["orders"]:
+        assert o[11][0] in v["catalog"] and o[11][1] and o[11][3]
+
+
+def test_console_plates_window_and_part_shapes():
+    """[v0.8.1] Plates 창 · 부품 미리보기 · 프린터 안 출력 판: 콘솔과 3D 페이지에 들어 있고 카탈로그 6종 모양이 모두 있음."""
+    from config import parameters as prm
+    from dashboard import data, mes_data as M
+    from dashboard.mes_console import console_html
+    res = M.run_ext("Normal", 1, 42, "FCFS")
+    times = data.replay_times_all(120, res.end_time)
+    states = data.replay_states(res, times)
+    page = console_html(M.console_frames(res, times, states), M.feed_events(res), states, [n for _, n, _ in M.STAGES],
+                        [u.name for u in res.units], views=M.views_payload(res))
+    for key in ('data-w="plates"', "function platesView", "function drawSlice", "function orderPartPv", "pushBuilds(",
+                "makePartViewer", "window.setBuilds", "chambers", "userData.post", "Shapes are illustrative"):
+        assert key in page, key
+    for kind in prm.PART_CATALOG:
+        assert f"  {kind}(w, d, h)" in page, kind

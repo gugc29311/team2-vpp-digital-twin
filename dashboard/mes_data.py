@@ -5,6 +5,7 @@ MES 콘솔 화면(dashboard/mes_app.py)용 데이터 가공 (UI 없음). 기존 
   RUN_SECTIONS / build_config_ext / run_ext   실행 화면: 공정 단계(01~06)별 설정 -> SimConfig.replace 덮어쓰기
   console_frames(res, times)                  현황 화면: 3D Replay 와 같은 시각마다 공정 흐름·KPI·납기 위험·이벤트
   orders_frame / batches_frame / plate_layout / plate_capacity   주문 · 일정 · 플레이트 배치 화면 표
+  views_payload(res)                          현황 화면 창(주문 장부 · 일정 · 장비 월, v0.8.0)과 판 · 부품(plates_payload, v0.8.1) 데이터
 
 화면 글자는 모두 영어 (기존 대시보드와 통일).
 """
@@ -628,7 +629,7 @@ def order_stage_breakdown(res, oid):
                          for (_, name, _), a in zip(STAGES, acc)])
 
 
-# ------------------------------------------------------------------ 콘솔 창(주문 장부 · 일정 · 장비 월)용 데이터 [v0.8.0]
+# ------------------------------------------------------------------ 콘솔 창(주문 장부 · 일정 · 장비 월 [v0.8.0], 빌드 플레이트 [v0.8.1])용 데이터
 _STEP_SKIP = ("LOADING", "UNLOADING")
 STEP_NAMES = {"JOB_ASSIGNMENT": "Job assignment", "BUILD_SETUP": "Print setup", "VPP_BUILD": "Printing",
               "PART_REMOVAL": "Part removal", "WASHING": "Washing", "DRYING": "Drying", "UV_CURING": "UV curing",
@@ -656,7 +657,9 @@ def views_payload(res):
     """
     현황 콘솔의 창 3개(주문 장부 · 일정 간트 · 장비 월)가 재생 시각에 맞춰 그릴 데이터.
       phases = {설비: [[상태, 시작, 끝], ...]} (machine_phases), jobs = {설비·작업자: [[시작, 끝, 내용], ...]},
-      orders = [[주문, 긴급, 부품, 수량, 접수, 납기, 완료, 재출력, 판, [[단계, 공정 묶음, 자원, 시작, 끝], ...], 판 확정], ...]
+      orders = [[주문, 긴급, 부품, 수량, 접수, 납기, 완료, 재출력, 판, [[단계, 공정 묶음, 자원, 시작, 끝], ...], 판 확정,
+                 [종류, 가로, 세로, 높이, 면적]], ...]
+      plates · catalog · plateSide · layerMm · supportMm = plates_payload (v0.8.1)
     시각은 h (시뮬레이션 시작 = 0). 끝나지 않은 구간의 끝 = None.
     """
     units = [u.name for u in res.units]
@@ -719,5 +722,54 @@ def views_payload(res):
                        _r(o.arrival_time), _r(o.due_date), _r(o.completed_time), o.reworks,
                        " ".join(b for b, _ in ob.get(o.order_id, [])), rows, _r(closed.get(o.order_id))])
     kinds = {u.name: getattr(u, "kind", "") for u in res.units}
+    geo = {o.order_id: [o.product_id, _r(getattr(o, "width_mm", None)), _r(getattr(o, "depth_mm", None)),
+                        _r(getattr(o, "height_mm", None)), _r(getattr(o, "area_mm2", None))] for o in res.orders}
+    for row in orders:
+        row.append(geo.get(row[0]))
     return {"end": _r(res.end_time), "units": units, "kinds": kinds, "phases": phases, "jobs": jobs,
-            "people": people, "orders": orders}
+            "people": people, "orders": orders, **plates_payload(res)}
+
+
+SUPPORT_MM = 6.0      # 화면용 서포트 높이 [mm] (부품은 판 위 서포트에 올라감 — 출력시간 계산에는 안 씀)
+
+
+def part_dims(p):
+    """부품 1개의 (가로, 세로, 높이) [mm]. 재출력으로 면적이 바뀐 부품은 주문 가로·세로 비율 유지, 예전 부품은 정사각."""
+    w, d = getattr(p.order, "width_mm", None), getattr(p.order, "depth_mm", None)
+    if w and d:
+        k = math.sqrt(p.area_mm2 / (w * d)) if p.area_mm2 else 1.0
+        return w * k, d * k, p.height_mm
+    s = math.sqrt(p.area_mm2) if p.area_mm2 else 10.0
+    return s, s, p.height_mm
+
+
+def plates_payload(res):
+    """
+    빌드 플레이트(배치)별 부품 배치 · 층 수 [v0.8.1] — 콘솔의 Plates 창 · 주문 상세 부품 미리보기 · 3D 프린터 안 출력 모습.
+      plates = [[판, 레진, 프린터, 확정, 출력 시작, 출력 끝, 층 수, 최고 높이 mm, 긴급,
+                 [[주문, 종류, x, y, 가로, 세로, 높이, 회전, 재출력], ...]], ...]  (x, y = 판 왼쪽 아래 기준 mm)
+      배치는 모델과 같은 계산(plate_layout · src/utils/packing.py)이라 모델이 확인한 배치와 같다.
+      층 수 = (서포트 SUPPORT_MM + 최고 높이) / LAYER_THICKNESS_MM. 출력 시작 ~ 끝 사이 층은 시간에 비례한다고 보고 그림.
+      catalog = {종류: [이름, 레진]}, plateSide = 판 한 변 mm, layerMm = 층 두께, supportMm = 서포트 높이.
+    """
+    cfg = res.cfg
+    side = plate_side_mm(cfg) or 600.0
+    layer = float(getattr(cfg, "LAYER_THICKNESS_MM", None) or 0.1)
+    plates = []
+    for b in res.batches:
+        if not b.parts or b.closed_time is None:
+            continue
+        dims = [part_dims(p) for p in b.parts]
+        items = [(p.part_id, w * d, h, p.order.is_urgent, p.gen > 0, w, d) for p, (w, d, h) in zip(b.parts, dims)]
+        lay, _ = plate_layout(items, side, getattr(cfg, "PLATE_PART_GAP_MM", None))
+        parts = []
+        for p, (w, d, h), r in zip(b.parts, dims, lay):
+            rot = int(r["placed"] and abs(r["w"] - w) > 1e-6)
+            parts.append([p.order.order_id, p.order.product_id, _r(r["x"]), _r(r["y"]), _r(r["w"]), _r(r["d"]), _r(h),
+                          rot, int(p.gen > 0)])
+        top = max(h for _, _, h in dims)
+        plates.append([b.batch_id, b.material, getattr(b, "printer", None), _r(b.closed_time), _r(b.print_start),
+                       _r(b.print_end), int(math.ceil((top + SUPPORT_MM) / layer - 1e-9)), _r(top),
+                       int(bool(getattr(b, "urgent", False)) or any(p.order.is_urgent for p in b.parts)), parts])
+    cat = {k: [v.get("name", k), v.get("resin", "")] for k, v in (cfg.PART_CATALOG or {}).items()}
+    return {"plates": plates, "catalog": cat, "plateSide": _r(side), "layerMm": layer, "supportMm": SUPPORT_MM}

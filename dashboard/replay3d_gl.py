@@ -7,9 +7,11 @@
   ② 설비: layout.json 장비 종류마다 기본 도형 모형 (SLA 프린터 · 세척기 · UV 경화기 · 시설). 시뮬레이션 설비는
      앞면 LED 띠와 위 신호등(stack light)으로 상태 표시 — 정상은 회색, 이상만 색 (palette). 모델 미포함 장비는 반투명
   ③ 작업자(사람 모양, 작업 중 = 진회색 상의) · 주문 상자(방 안, 작업 중 / 대기) — 프레임 사이 보간, 방 이동은 문 · 복도 경유
-  ④ 카메라: 드래그 = 이동, 오른쪽 드래그(Shift + 드래그) = 회전 · 기울기, 휠 = 커서 쪽 확대/축소, 두 번 클릭 = 가까이, Home / Top / SLA zone / Auto-rotate.
+  ④ 카메라: 드래그 = 이동, 오른쪽 드래그(Shift + 드래그) = 회전 · 기울기, 휠 = 커서 쪽 확대/축소, 두 번 클릭 = 가까이, Home / Top / Rotate.
      마우스를 올리면 설비 · 방 · 작업자 정보 (툴팁). 아래 방 버튼(그 방으로 이동) · Tour(공정 순서대로 둘러보기),
      Labels · Walls(방 벽 1 m) · Flow(주문이 지나는 방 순서 점선) 켜기 / 끄기. 시뮬레이션 설비 지붕에 이름판
+  ⑤ [v0.8.1] 부품 모양 6종(SHAPES, 부품 종류 · 주문 크기로 그림) · 프린터 출력실(MES 콘솔이 setBuilds 로 판 · 쌓인 높이를 보냄,
+     플랫폼이 레진 속으로 내려가며 쌓임) · 세척기 · UV 경화기 문 창 안 받침대에 처리 중인 판 · makePartViewer(콘솔 Plates 창 · 주문 상세의 부품 3D, 층 높이로 자르기 · 층 단면 계산)
 
   three.module.min.js (r170, MIT) 는 dashboard/assets 에 두고 HTML 안에 넣어 보낸다 (인터넷 연결 없이 동작).
   재생 상태는 기존 화면과 같은 전역 변수(playhead · playing · speed · lastTs · setPlaying)라서 MES 콘솔이 그대로 따라간다.
@@ -88,10 +90,10 @@ _TEMPLATE = r"""<!doctype html>
   <div id="labels"></div>
   <div id="hud" class="panel"><div class="t" id="hudT"></div><div id="hudK"></div></div>
   <div id="view" class="panel">
-    <button id="vHome" title="Back to the start view">Home view</button>
-    <button id="vTop" title="Look straight down">Top view</button>
+    <button id="vHome" title="Back to the start view">Home</button>
+    <button id="vTop" title="Look straight down">Top</button>
     <button id="vSla" title="Zoom to the SLA machines">SLA zone</button>
-    <button id="vSpin" title="Rotate slowly">Auto-rotate</button>
+    <button id="vSpin" title="Rotate slowly">Rotate</button>
     <button id="vTour" title="Visit every room in process order">Tour</button>
   </div>
   <div id="zones" class="panel"></div>
@@ -194,6 +196,230 @@ function cyl(g, u, v0, w, r, h, m, axis) {
 const C = { white: '#F2F3F5', white2: '#E4E7EA', panel: '#CDD2D7', dark: '#2B2F35', glass: '#1E2329', steel: '#9AA1AA',
             wood: '#B8A58A', card: '#C9B79A', skin: '#E9C6A5', pants: '#3D434B', idle: '#F2F3F5', table: '#D9DCE0' };
 
+// ---------------------------------------------------------------- ⑤ part shapes · plate viewer [v0.8.1]
+// Simple shapes per catalog part type, sized to the order (w = width along x, d = depth along z, h = height, mm).
+// The shapes are drawn from the part type only (no CAD files): dome lens, curved trim panel, mirror cap, open housing,
+// rounded mock-up, L bracket. Base at y = 0, centred on x = z = 0.
+const RESIN_COL = { 'Clear': ['#9EC3D8', 0.62], 'ABS-like': ['#CBC2AF', 1], 'White': ['#EEEEE8', 1], 'Tough': ['#7E8E9F', 1] };
+const resinOf = r => RESIN_COL[r] || ['#B9BFC6', 1];
+function rrect(w, d, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -d / 2; r = Math.max(0.01, Math.min(r, w / 2 - 0.01, d / 2 - 0.01));
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + d - r);
+  s.quadraticCurveTo(x + w, y + d, x + w - r, y + d); s.lineTo(x + r, y + d); s.quadraticCurveTo(x, y + d, x, y + d - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s;
+}
+function rpath(w, d, r) { const p = rrect(w, d, r); const h = new THREE.Path(); h.curves = p.curves; return h; }
+function upExtrude(shape, depth, bevel) {      // shape in (x, z) -> extruded up along y from 0 to depth
+  const o = Object.assign({ depth, bevelEnabled: false, curveSegments: 10 }, bevel || {});
+  const g = new THREE.ExtrudeGeometry(shape, o); g.rotateX(-Math.PI / 2);
+  if (bevel) g.translate(0, o.bevelThickness, 0);
+  return g;
+}
+function sideExtrude(shape, len) {             // shape in (z, y) -> extruded along x, centred
+  const g = new THREE.ExtrudeGeometry(shape, { depth: len, bevelEnabled: false, curveSegments: 12 });
+  g.rotateY(Math.PI / 2); g.translate(-len / 2, 0, 0); return g;
+}
+const SHAPES = {
+  lamp_lens(w, d, h) {                          // dome lens on a flange
+    const t = Math.max(3, Math.min(6, h * 0.03));
+    const dome = new THREE.SphereGeometry(0.5, 48, 20, 0, Math.PI * 2, 0, Math.PI / 2); dome.scale(w * 0.9, (h - t) * 2, d * 0.9); dome.translate(0, t, 0);
+    const ring = new THREE.Shape(); ring.absellipse(0, 0, w / 2, d / 2, 0, Math.PI * 2);
+    const hole = new THREE.Path(); hole.absellipse(0, 0, w * 0.43, d * 0.43, 0, Math.PI * 2, true); ring.holes.push(hole);
+    return [dome, upExtrude(ring, t)];
+  },
+  interior_trim(w, d, h) {                      // curved dashboard panel with front and back flanges
+    const t = Math.max(3, Math.min(8, d * 0.03)), top = s => h * (0.35 + 0.65 * Math.sin(Math.PI * (0.12 + 0.76 * s)));
+    const sh = new THREE.Shape(), n = 24;
+    sh.moveTo(-d / 2, 0);
+    for (let k = 0; k <= n; k++) { const s = k / n; sh.lineTo(-d / 2 + d * s, top(s)); }
+    sh.lineTo(d / 2, 0); sh.lineTo(d / 2 - t, 0);
+    for (let k = n; k >= 0; k--) { const s = k / n; sh.lineTo(Math.min(d / 2 - t, Math.max(-d / 2 + t, -d / 2 + d * s)), top(s) - t); }
+    sh.lineTo(-d / 2 + t, 0); sh.closePath();
+    const panel = sideExtrude(sh, w);
+    const vent = new THREE.BoxGeometry(w * 0.22, t, d * 0.18); vent.translate(-w * 0.22, h - t * 0.4, 0);   // raised vent frame
+    return [panel, vent];
+  },
+  exterior_trim(w, d, h) {                      // mirror cap: quarter ellipsoid shell, open at the back
+    const cap = new THREE.SphereGeometry(0.5, 44, 18, 0, Math.PI, 0, Math.PI / 2); cap.scale(w, h * 2, d * 2); cap.translate(0, 0, -d / 2);
+    const lip = new THREE.BoxGeometry(w, Math.max(3, h * 0.04), Math.max(3, d * 0.04)); lip.translate(0, Math.max(3, h * 0.04) / 2, -d / 2 + Math.max(3, d * 0.04) / 2);
+    return [cap, lip];
+  },
+  housing_proto(w, d, h) {                      // open-top device housing: thin walls, floor, screw bosses
+    const t = Math.max(2.5, Math.min(w, d) * 0.03), r = Math.min(w, d) * 0.12;
+    const wall = rrect(w, d, r); wall.holes.push(rpath(w - 2 * t, d - 2 * t, Math.max(1, r - t)));
+    const out = [upExtrude(wall, h), upExtrude(rrect(w - t, d - t, r), t)];
+    const br = Math.max(3, Math.min(w, d) * 0.045);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const c = new THREE.CylinderGeometry(br, br, h * 0.7, 16); c.translate(sx * (w / 2 - t - br * 1.6), h * 0.35, sz * (d / 2 - t - br * 1.6)); out.push(c); }
+    return out;
+  },
+  design_mockup(w, d, h) {                      // rounded product body with a top button
+    const bt = Math.max(2, h * 0.07), bs = Math.max(2, Math.min(w, d) * 0.07), r = Math.min(w, d) * 0.28;
+    const body = upExtrude(rrect(w - 2 * bs, d - 2 * bs, Math.max(1, r - bs)), Math.max(1, h - 2 * bt - 2),
+                           { bevelEnabled: true, bevelThickness: bt, bevelSize: bs, bevelSegments: 4, curveSegments: 14 });
+    const br = Math.min(w, d) * 0.14, btn = new THREE.CylinderGeometry(br, br, 2, 32); btn.translate(w * 0.18, h - 1, 0);
+    return [body, btn];
+  },
+  small_part(w, d, h) {                         // L bracket: base with two holes, upright with one hole, two gussets
+    const tb = Math.max(3, Math.min(8, h * 0.14, d * 0.2)), hr = Math.max(2, Math.min(w, d) * 0.09);
+    const base = new THREE.Shape(); base.moveTo(-w / 2, -d / 2); base.lineTo(w / 2, -d / 2); base.lineTo(w / 2, d / 2); base.lineTo(-w / 2, d / 2); base.closePath();
+    for (const sx of [-1, 1]) { const c = new THREE.Path(); c.absarc(sx * w * 0.28, d * 0.12, Math.min(hr, w * 0.12), 0, Math.PI * 2, true); base.holes.push(c); }
+    const up = new THREE.Shape(); up.moveTo(-w / 2, 0); up.lineTo(w / 2, 0); up.lineTo(w / 2, h); up.lineTo(-w / 2, h); up.closePath();
+    const uh = new THREE.Path(); uh.absarc(0, h * 0.62, Math.min(hr * 1.2, w * 0.2, h * 0.2), 0, Math.PI * 2, true); up.holes.push(uh);
+    const upright = new THREE.ExtrudeGeometry(up, { depth: tb, bevelEnabled: false, curveSegments: 16 }); upright.translate(0, 0, -d / 2);
+    const out = [upExtrude(base, tb), upright];
+    const gs = new THREE.Shape(); gs.moveTo(-d / 2 + tb, tb); gs.lineTo(-d / 2 + tb + (d - tb) * 0.55, tb); gs.lineTo(-d / 2 + tb, tb + (h - tb) * 0.6); gs.closePath();
+    for (const sx of [-1, 1]) { const g = new THREE.ExtrudeGeometry(gs, { depth: tb, bevelEnabled: false }); g.rotateY(Math.PI / 2); g.scale(1, 1, -1);
+      g.translate(sx * (w / 2 - tb) - (sx < 0 ? 0 : tb) , 0, 0); out.push(g); }
+    return out;
+  },
+  block(w, d, h) { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0); return [g]; },
+};
+// one placed part: [order, kind, x, y, w, d, h, rot] (x, y = plate lower-left corner; w, d = placed size). Returns a group in plate mm
+// with the plate centred on the origin and plate y along -z (so a top view reads like the plate drawing).
+function partGroup(p, side, sup, mats) {
+  const [, kind, x, y, pw, pd, h, rot] = p, w = rot ? pd : pw, d = rot ? pw : pd;
+  const g = new THREE.Group();
+  for (const geo of (SHAPES[kind] || SHAPES.block)(w, d, h)) {
+    const m = new THREE.Mesh(geo, mats.solid); m.position.y = sup; m.userData.solid = true; g.add(m);
+    if (mats.ghost) { const q = new THREE.Mesh(geo, mats.ghost); q.position.y = sup; g.add(q); }
+    if (mats.band) { const q = new THREE.Mesh(geo, mats.band); q.position.y = sup; q.renderOrder = 3; g.add(q); }
+  }
+  if (sup > 0) {                                  // support pins on a grid under the footprint
+    const step = Math.max(12, Math.sqrt(w * d / 120)), nx = Math.max(2, Math.floor(w / step)), nz = Math.max(2, Math.floor(d / step));
+    const pin = new THREE.InstancedMesh(SUP_GEO, mats.sup, nx * nz), M = new THREE.Matrix4(); let k = 0;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+      M.makeScale(1.6, sup, 1.6).setPosition(-w / 2 + (i + 0.5) * w / nx, sup / 2, -d / 2 + (j + 0.5) * d / nz); pin.setMatrixAt(k++, M); }
+    g.add(pin);
+  }
+  if (rot) g.rotation.y = Math.PI / 2;
+  g.position.set(x + pw / 2 - side / 2, 0, -(y + pd / 2 - side / 2));
+  g.userData.oid = p[0];
+  return g;
+}
+const SUP_GEO = new THREE.CylinderGeometry(0.5, 0.5, 1, 6);
+function resinMats(resin, planes) {
+  const [col, op] = resinOf(resin);
+  const solid = new THREE.MeshStandardMaterial({ color: col, roughness: resin === 'Clear' ? 0.15 : 0.55, metalness: 0.02,
+    transparent: op < 1, opacity: op, side: THREE.DoubleSide, clippingPlanes: planes ? [planes.cut] : null });
+  const sup = new THREE.MeshStandardMaterial({ color: col, roughness: 0.7, transparent: op < 1, opacity: op, clippingPlanes: planes ? [planes.cut] : null });
+  return { solid, sup };
+}
+
+// Plate viewer used by the MES console windows (drawn on a canvas that lives in the console page).
+// Left drag = rotate, right drag (or Shift + drag) = move, wheel = zoom, double-click = fit, click a part = select.
+function makePartViewer(canvas, opt) {
+  opt = opt || {};
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); r.localClippingEnabled = true;
+  r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1; r.outputColorSpace = THREE.SRGBColorSpace;
+  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(32, 1, 1, 20000);
+  sc.add(new THREE.HemisphereLight(0xffffff, 0xaeb4bb, 1.6));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(-0.6, 1.2, 0.8); sc.add(sun);
+  const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(0.7, 0.4, -0.6); sc.add(fill);
+  const planes = { cut: new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6), above: new THREE.Plane(new THREE.Vector3(0, 1, 0), -1e6),
+                   low: new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6) };
+  const root = new THREE.Group(); sc.add(root);
+  let spec = null, level = null, parts = [], side = 600, orb = { az: -0.7, el: 0.62, dist: 1200, tx: 0, ty: 40, tz: 0 }, dirty = true, raf = 0;
+  const bandMat = new THREE.MeshBasicMaterial({ color: '#16B5A6', side: THREE.DoubleSide, clippingPlanes: [planes.cut, planes.low] });
+  const focusLine = new THREE.LineBasicMaterial({ color: '#137A79' });
+  function clear() { root.traverse(o => { if (o.geometry && o.geometry !== SUP_GEO && o.geometry !== PLATE_GEO) o.geometry.dispose(); }); root.clear(); parts = []; }
+  const PLATE_GEO = new THREE.BoxGeometry(1, 1, 1);
+  function show(s) {
+    spec = s; clear(); side = s.side || 600;
+    const plate = new THREE.Mesh(PLATE_GEO, new THREE.MeshStandardMaterial({ color: '#D3D8DE', roughness: 0.45, metalness: 0.25 }));
+    if (!s.single) { plate.scale.set(side, 8, side); plate.position.y = -4; root.add(plate);
+      const grid = new THREE.GridHelper(side, 12, 0xB9BFC6, 0xC4C9CF); grid.position.y = 0.3; root.add(grid); }
+    const byResin = {};
+    for (const p of s.parts) {
+      const res = p[9] || s.resin;
+      if (!byResin[res]) { const m = resinMats(res, planes);
+        m.ghost = new THREE.MeshStandardMaterial({ color: resinOf(res)[0], transparent: true, opacity: 0.22, depthWrite: false, clippingPlanes: [planes.above] });
+        m.band = bandMat; byResin[res] = m; }
+      const g = partGroup(s.single ? [p[0], p[1], (side - p[4]) / 2, (side - p[5]) / 2, p[4], p[5], p[6], p[7]] : p, side, s.sup ?? 6, byResin[res]);
+      if (s.focus && p[0] === s.focus && !s.single) {
+        const w = p[4], d = p[5], h = p[6] + (s.sup ?? 6), e = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w + 8, h + 4, d + 8)), focusLine);
+        e.position.set(p[2] + w / 2 - side / 2, h / 2, -(p[3] + d / 2 - side / 2)); root.add(e);
+      }
+      root.add(g); parts.push(g);
+    }
+    if (s.single) { const pad = new THREE.Mesh(PLATE_GEO, new THREE.MeshStandardMaterial({ color: '#D5D9DE', roughness: 0.6 }));
+      const p = s.parts[0]; pad.scale.set(p[4] * 1.3 + 20, 4, p[5] * 1.3 + 20); pad.position.y = -2; root.add(pad); }
+    fit(); setLevel(level);
+  }
+  function fit() {
+    const box = new THREE.Box3().setFromObject(root), c = box.getCenter(new THREE.Vector3()), sz = box.getSize(new THREE.Vector3());
+    const R = Math.max(40, sz.length() / 2);
+    orb = { az: spec && spec.single ? -0.65 : -0.55, el: spec && spec.single ? 0.5 : 0.78, dist: R / Math.sin(cam.fov * Math.PI / 360) * (spec && spec.single ? 0.62 : 0.68), tx: c.x, ty: c.y * 0.6, tz: c.z };
+    dirty = true; kick();
+  }
+  function setLevel(z) {           // z = built height above the plate [mm]; null = everything built
+    level = z;
+    const c = z == null ? 1e6 : z;
+    planes.cut.constant = c; planes.above.constant = -c; planes.low.constant = -(c - Math.max(1.2, (spec && spec.single ? 1.5 : 2.5)));
+    bandMat.visible = z != null; dirty = true; kick();
+  }
+  // contour of every part at height z (plate mm, x right, y up from the plate's lower-left corner): [[x1, y1, x2, y2, focus]]
+  const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
+  function slice(z) {
+    const out = [];
+    root.updateMatrixWorld(true);
+    for (const g of parts) {
+      const foc = spec && spec.focus === g.userData.oid ? 1 : 0;
+      g.traverse(o => {
+        if (!o.userData.solid) return;
+        const pos = o.geometry.attributes.position, idx = o.geometry.index, n = idx ? idx.count : pos.count, M = o.matrixWorld;
+        const P = [_a, _b, _c];
+        for (let t = 0; t < n; t += 3) {
+          for (let k = 0; k < 3; k++) P[k].fromBufferAttribute(pos, idx ? idx.getX(t + k) : t + k).applyMatrix4(M);
+          const pts = [];
+          for (let k = 0; k < 3; k++) { const p = P[k], q = P[(k + 1) % 3], dp = p.y - z, dq = q.y - z;
+            if ((dp < 0) !== (dq < 0)) { const f = dp / (dp - dq); pts.push([p.x + (q.x - p.x) * f, p.z + (q.z - p.z) * f]); } }
+          if (pts.length === 2) out.push([pts[0][0] + side / 2, -pts[0][1] + side / 2, pts[1][0] + side / 2, -pts[1][1] + side / 2, foc]);
+        }
+      });
+    }
+    return out;
+  }
+  function size() {
+    const W = canvas.clientWidth || 300, H = canvas.clientHeight || 200;
+    if (canvas.width !== Math.round(W * r.getPixelRatio()) || canvas.height !== Math.round(H * r.getPixelRatio())) { r.setSize(W, H, false); dirty = true; }
+    cam.aspect = W / Math.max(1, H); cam.updateProjectionMatrix();
+  }
+  function render() {
+    raf = 0; if (!dirty) return; dirty = false; size();
+    const ce = Math.cos(orb.el), se = Math.sin(orb.el);
+    cam.position.set(orb.tx + orb.dist * ce * Math.sin(orb.az), orb.ty + orb.dist * se, orb.tz + orb.dist * ce * Math.cos(orb.az));
+    cam.near = Math.max(1, orb.dist / 200); cam.far = orb.dist * 20; cam.updateProjectionMatrix(); cam.lookAt(orb.tx, orb.ty, orb.tz);
+    r.render(sc, cam);
+  }
+  function kick() { if (!raf) raf = requestAnimationFrame(render); }
+  let drag = null, moved = 0;
+  const onDown = e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; moved = 0; canvas.setPointerCapture(e.pointerId); };
+  const onMove = e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy);
+    if (drag.pan) { const k = 2 * orb.dist * Math.tan(cam.fov * Math.PI / 360) / Math.max(1, canvas.clientHeight), ca = Math.cos(orb.az), sa = Math.sin(orb.az);
+      orb.tx -= (dx * ca - dy * sa * Math.sin(orb.el)) * k; orb.tz -= (-dx * sa - dy * ca * Math.sin(orb.el)) * k; orb.ty += dy * Math.cos(orb.el) * k; }
+    else { orb.az -= dx * 0.008; orb.el = Math.max(-0.2, Math.min(1.56, orb.el + dy * 0.006)); }
+    dirty = true; kick(); };
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const onUp = e => { if (drag && moved < 4 && opt.onPick) { const rc = canvas.getBoundingClientRect();
+      ndc.set((e.clientX - rc.left) / rc.width * 2 - 1, -(e.clientY - rc.top) / rc.height * 2 + 1); ray.setFromCamera(ndc, cam);
+      const hit = ray.intersectObjects(parts, true).find(h => !h.object.isInstancedMesh && h.object.material.opacity > 0.3 && h.point.y <= planes.cut.constant + 0.01);
+      if (hit) { let o = hit.object; while (o && !o.userData.oid) o = o.parent; if (o) opt.onPick(o.userData.oid); } }
+    drag = null; };
+  const onWheel = e => { e.preventDefault(); orb.dist = Math.max(40, Math.min(8000, orb.dist * Math.exp(e.deltaY * 0.0012))); dirty = true; kick(); };
+  const onCtx = e => e.preventDefault(), onDbl = () => fit();
+  canvas.addEventListener('pointerdown', onDown); canvas.addEventListener('pointermove', onMove); canvas.addEventListener('pointerup', onUp);
+  canvas.addEventListener('wheel', onWheel, { passive: false }); canvas.addEventListener('contextmenu', onCtx); canvas.addEventListener('dblclick', onDbl);
+  function dispose() {
+    clear(); canvas.removeEventListener('pointerdown', onDown); canvas.removeEventListener('pointermove', onMove); canvas.removeEventListener('pointerup', onUp);
+    canvas.removeEventListener('wheel', onWheel); canvas.removeEventListener('contextmenu', onCtx); canvas.removeEventListener('dblclick', onDbl);
+    r.dispose(); try { r.forceContextLoss(); } catch (e) { }
+  }
+  return { show, setLevel, slice, fit, dispose, redraw: () => { dirty = true; kick(); }, get level() { return level; } };
+}
+window.makePartViewer = makePartViewer;
+
 // ---------------------------------------------------------------- ① floor · platforms · rooms
 function slab(box, top, side, h, y) {
   const [x0, z0, x1, z1] = box, g = new THREE.Group();
@@ -274,12 +500,25 @@ function window_(g, u0, u1, v0, v1, w) {
 }
 function makeSLA(g, t, nWin) {
   const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
-  cabinetBase(g, W, Dp, H);
-  const ww = (W * 0.62) / nWin, gap = W * 0.04;
-  for (let k = 0; k < nWin; k++) {
-    const u0 = -W * 0.36 + k * (ww + gap);
-    b(g, u0 - 25, H * 0.33 - 25, fw - 4, u0 + ww + 25, H * 0.72 + 25, fw, mat(C.panel), false);
-    window_(g, u0, u0 + ww, H * 0.33, H * 0.72, fw - 4);
+  const ww = (W * 0.62) / nWin, gap = W * 0.04, v0 = H * 0.33, v1 = H * 0.72, CD = Math.min(780, Dp * 0.45);
+  const body = mat(C.white, { r: 0.55 }), frame = mat(C.panel), wins = [];
+  for (let k = 0; k < nWin; k++) { const u0 = -W * 0.36 + k * (ww + gap); wins.push([u0, u0 + ww]); }
+  // hollow cabinet: build chamber behind each window (you can look in and see the plate)
+  b(g, -W / 2 + 30, 0, -Dp / 2 + 30, W / 2 - 30, 90, Dp / 2 - 30, mat(C.dark));
+  b(g, -W / 2 + 25, H - 140, -Dp / 2 + 25, W / 2 - 25, H, Dp / 2 - 25, mat(C.white2, { r: 0.5 }));
+  b(g, -W / 2, 90, fw + CD, W / 2, H - 140, Dp / 2, body);
+  b(g, -W / 2, 90, fw, W / 2, v0, fw + CD, body); b(g, -W / 2, v1, fw, W / 2, H - 140, fw + CD, body);
+  let ue = -W / 2;
+  for (const [a, c] of wins) { b(g, ue, v0, fw, a, v1, fw + CD, body); ue = c; }
+  b(g, ue, v0, fw, W / 2, v1, fw + CD, body);
+  g.userData.chambers = [];
+  for (const [a, c] of wins) {
+    const lit = own('#4A525B', { r: 0.7 }); lit.emissive = new THREE.Color('#D8E2EC'); lit.emissiveIntensity = 0;
+    b(g, a, v0, fw + CD - 8, c, v1, fw + CD, lit, false); g.userData.glow.push(lit);                          // back wall (lit while printing)
+    b(g, a - 25, v0 - 25, fw - 4, c + 25, v0, fw, frame, false); b(g, a - 25, v1, fw - 4, c + 25, v1 + 25, fw, frame, false);
+    b(g, a - 25, v0, fw - 4, a, v1, fw, frame, false); b(g, c, v0, fw - 4, c + 25, v1, fw, frame, false);
+    b(g, a, v0, fw - 6, c, v1, fw - 2, mat('#DCE6EE', { a: 0.14, r: 0.05 }), false);                           // glass
+    g.userData.chambers.push({ cu: (a + c) / 2, cw: fw + CD / 2, v0, v1, ww: c - a, CD });
   }
   b(g, W * 0.33, H * 0.5, fw - 12, W * 0.45, H * 0.64, fw, mat(C.dark, { r: 0.3 }), false);        // touch panel
   b(g, W * 0.345, H * 0.515, fw - 14, W * 0.435, H * 0.625, fw - 12, mat('#3E6E8C', { r: 0.2 }), false);  // screen
@@ -302,15 +541,28 @@ function detailFront(g, W, H, fw) {
 }
 function makeCabinet(g, t, kind) {
   const W = t.W, Dp = t.D, H = t.H, fw = -Dp / 2;
-  cabinetBase(g, W, Dp, H);
-  const m = own(kind === 'uv' ? '#2A2540' : '#22303A', { r: 0.15, m: 0.3 }); m.emissive = new THREE.Color(kind === 'uv' ? '#6B5CC9' : '#4F8FC0'); m.emissiveIntensity = 0;
-  const win = cyl(g, 0, H * 0.55, fw - 6, W * 0.26, 16, m, 'w'); g.userData.glow.push(m);
+  const R = Math.min(W * 0.26, H * 0.28), vc = H * 0.55, FT = 24, CD = Math.min(Dp * 0.55, 900), w0 = fw + FT, w1 = w0 + CD;
+  b(g, -W / 2 + 30, 0, -Dp / 2 + 30, W / 2 - 30, 90, Dp / 2 - 30, mat(C.dark));
+  b(g, -W / 2 + 25, H - 140, -Dp / 2 + 25, W / 2 - 25, H, Dp / 2 - 25, mat(C.white2, { r: 0.5 }));
+  const body = mat(C.white, { r: 0.55 });
+  // front panel with a round door window, hollow chamber behind it (the plate being washed / cured is visible)
+  const fp = new THREE.Shape(); fp.moveTo(-W / 2, 90); fp.lineTo(W / 2, 90); fp.lineTo(W / 2, H - 140); fp.lineTo(-W / 2, H - 140); fp.closePath();
+  const hole = new THREE.Path(); hole.absarc(0, vc, R, 0, Math.PI * 2, true); fp.holes.push(hole);
+  const front = mesh(new THREE.ExtrudeGeometry(fp, { depth: FT, bevelEnabled: false, curveSegments: 48 }), body); front.position.z = fw; g.add(front);
+  b(g, -W / 2, 90, w1, W / 2, H - 140, Dp / 2, body);
+  b(g, -W / 2, 90, w0, -R, H - 140, w1, body); b(g, R, 90, w0, W / 2, H - 140, w1, body);
+  b(g, -R, 90, w0, R, vc - R, w1, body); b(g, -R, vc + R, w0, R, H - 140, w1, body);
+  const m = own(kind === 'uv' ? '#3A3550' : '#3A4652', { r: 0.6 }); m.emissive = new THREE.Color(kind === 'uv' ? '#7B6CE0' : '#6FA8D6'); m.emissiveIntensity = 0;
+  b(g, -R, vc - R, w1 - 8, R, vc + R, w1, m, false); g.userData.glow.push(m);                      // back wall (lit while running)
+  cyl(g, 0, vc, fw - 3, R, 6, mat(kind === 'uv' ? '#D9D4F0' : '#DCE6EE', { a: 0.16, r: 0.05 }), 'w');   // glass
+  const ring = mesh(new THREE.TorusGeometry(R + 18, 22, 12, 64), mat(C.steel, { m: 0.6, r: 0.3 })); ring.position.set(0, vc, fw - 6); g.add(ring);
   b(g, -W * 0.3, H * 0.2, fw - 8, W * 0.3, H * 0.25, fw, mat(C.steel, { m: 0.5 }), false);          // handle bar
-  cyl(g, 0, H * 0.55, fw - 3, W * 0.3, 6, mat(C.steel, { m: 0.6, r: 0.3 }), 'w');                    // window ring
   b(g, W * 0.3, H * 0.62, fw - 10, W * 0.44, H * 0.74, fw, mat(C.dark, { r: 0.3 }), false);          // control panel
   b(g, W * 0.315, H * 0.635, fw - 12, W * 0.425, H * 0.725, fw - 10, mat('#3E6E8C', { r: 0.2 }), false);
   ledStrip(g, -W * 0.42, W * 0.42, H - 200, H - 175, fw);
   stackLight(g, W / 2 - 110, -Dp / 2 + 110, H);
+  g.userData.post = kind;
+  g.userData.chambers = [{ cu: 0, cw: (w0 + w1) / 2, v0: vc - R, v1: vc + R, ww: 2 * R, CD }];
 }
 function legs4(g, W, Dp, H, m) { for (const su of [-1, 1]) for (const sw of [-1, 1]) b(g, su * W / 2 - 30 * su - 20, 0, sw * Dp / 2 - 30 * sw - 20, su * W / 2 - 30 * su + 20, H, sw * Dp / 2 - 30 * sw + 20, m); }
 function table(g, W, Dp, H) { b(g, -W / 2, H - 40, -Dp / 2, W / 2, H, Dp / 2, mat(C.table)); legs4(g, W, Dp, H - 40, mat(C.steel, { m: 0.5 })); }
@@ -405,6 +657,66 @@ D.machines.forEach((m, i) => {
   hit.userData.tip = () => { const s = stOf(i); return `<b>${m.id}</b> · ${s.key} (${s.label})`; }; hit.userData.prio = 2; world.add(hit); pick.push(hit);
 });
 const stOf = u => D.states[cur.fa.m[u]];
+
+// ---------------------------------------------------------------- ⑤ plates inside the machines [v0.8.1]
+// Printers (top-down laser SLA): the platform sinks into the resin vat, the newest layer is always at the resin surface.
+// Washer / UV curer: the plate's parts sit on a rack behind the round door (UV rack turns).
+// The MES console sends what each machine holds at the replay time: setBuilds({unit: {id, resin, side, sup, parts, built, done}}).
+renderer.localClippingEnabled = true;
+const BUILD = new Map();   // unit name -> chamber state
+const steelM = mat(C.steel, { m: 0.6, r: 0.35 });
+for (const s of SIM) {
+  const ch = s.g.userData.chambers && s.g.userData.chambers[0];
+  if (!ch) continue;
+  const vg = new THREE.Group(); s.g.add(vg);
+  const plat = new THREE.Group(), parts = new THREE.Group(); vg.add(plat); plat.add(parts);
+  if (s.g.userData.post) {                       // rack on the chamber floor
+    const fit = Math.min(1, (Math.min(ch.ww, ch.CD) - 80) / 640);
+    b(plat, -330, -10, -330, 330, 0, 330, mat('#C9CED4', { m: 0.4, r: 0.4 }));
+    for (let k = -3; k <= 3; k++) { b(plat, k * 95 - 4, 0, -330, k * 95 + 4, 6, 330, steelM, false); }
+    plat.scale.setScalar(fit); plat.position.set(ch.cu, ch.v0 + 40, ch.cw);
+    BUILD.set(s.name, { post: s.g.userData.post, ch, plat, parts, id: null });
+    continue;
+  }
+  const surf = ch.v0 + (ch.v1 - ch.v0) * 0.52;
+  const vat = mesh(BOX, own('#B9C3CC', { a: 0.3, r: 0.1 }), false);
+  vat.scale.set(ch.ww - 60, surf - ch.v0 - 20, ch.CD - 70); vat.position.set(ch.cu, (ch.v0 + 20 + surf) / 2, ch.cw); vg.add(vat);
+  const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
+  b(plat, -320, -12, -320, 320, 0, 320, steelM);
+  for (const sx of [-1, 1]) b(plat, sx * 340 - 12, -12, -12, sx * 340 + 12, ch.v1 - surf + 300, 12, steelM);
+  const spot = mesh(SPH, new THREE.MeshBasicMaterial({ color: '#8C7CFF' }), false); spot.scale.setScalar(14); spot.visible = false; vg.add(spot);
+  plat.position.set(ch.cu, surf + 40, ch.cw);
+  BUILD.set(s.name, { ch, surf, vat, plane, plat, parts, spot, id: null, foot: null });
+}
+function clearParts(B) { B.parts.traverse(o => { if (o.geometry && o.geometry !== SUP_GEO) o.geometry.dispose(); }); B.parts.clear(); B.id = null; }
+function setBuilds(map) {
+  for (const [name, B] of BUILD) {
+    const v = (map || {})[name] || null;
+    if (!v) { if (B.id) clearParts(B); if (!B.post) { B.plat.position.y = B.surf + 40; B.spot.visible = false; } continue; }
+    const side = v.side || 600;
+    if (v.id !== B.id) {
+      clearParts(B); B.id = v.id;
+      const m = resinMats(v.resin, B.post ? null : { cut: B.plane });
+      for (const p of v.parts) B.parts.add(partGroup(p, side, B.post ? 0 : (v.sup ?? 6), m));
+      B.parts.scale.setScalar(600 / side);
+      if (!B.post) { B.vat.material.color.set(resinOf(v.resin)[0]); B.foot = v.parts.map(p => [p[2], p[3], p[4], p[5]]); }
+    }
+    if (B.post) continue;
+    if (v.done || v.built == null) { B.plat.position.y = B.surf + 40; B.plane.constant = 1e6; B.spot.visible = false; }
+    else { B.plat.position.y = B.surf - v.built * 600 / side; B.plane.constant = B.surf * MM; B.spot.visible = true; }
+  }
+}
+window.setBuilds = setBuilds;
+function laserSpots(ts) {
+  for (const [, B] of BUILD) {
+    if (B.post) { if (B.post === 'uv' && B.id) B.plat.rotation.y = ts / 5000; continue; }
+    if (!B.spot.visible || !B.foot || !B.foot.length) continue;
+    const k = Math.floor(ts / 900) % B.foot.length, f = B.foot[k], a = ts / 140, sd = 300;
+    const x = f[0] + f[2] * (0.5 + 0.45 * Math.sin(a * 1.3)), y = f[1] + f[3] * (0.5 + 0.45 * Math.sin(a * 0.9 + 1));
+    B.spot.position.set(B.ch.cu + (x - sd), B.surf + 2, B.ch.cw - (y - sd));
+  }
+}
+
 
 // ---------------------------------------------------------------- ③ workers · orders
 const CORRIDOR_Z = (() => { const c = D.rooms.find(r => r.corridor); return c ? (c.box[1] + c.box[3]) / 2 : 3.9; })();
@@ -707,6 +1019,7 @@ function loop(ts) {
   if (Math.abs(camera.near - near) > 1e-3) { camera.near = near; camera.updateProjectionMatrix(); }
   placeCamera();
   update(ts);
+  laserSpots(ts || 0);
   renderer.render(scene, camera);
   drawLabels();
   requestAnimationFrame(loop);

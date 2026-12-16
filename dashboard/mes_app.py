@@ -4,8 +4,9 @@ VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 �
 
 메뉴
   Status    : 3D 공장(three.js) / 2D 평면도 + 같은 시각의 성과 · 공정 흐름(처리/대기/이동) · 알람(조치 필요) · 납기 임박 · 이벤트,
-              아래 설비 상태 줄 + 재생 · 타임라인(알람 시작 표시). 3D 위 창 3개 (v0.8.0): 주문 장부(주문별 공정 진행),
-              일정 간트(설비 · 사람), 장비 월(설비 · 작업자 카드). 3D 엔진 · 프레임 간격은 아래 Display options
+              아래 설비 상태 줄 + 재생 · 타임라인(알람 시작 표시). 3D 위 창 4개: 주문 장부(주문별 공정 진행 · 부품 3D),
+              일정 간트(설비 · 사람), 장비 월(설비 · 작업자 카드) (v0.8.0), 빌드 플레이트(판 3D · 층 슬라이더 · 층 단면, v0.8.1).
+              3D 공장의 프린터 · 세척기 · UV 경화기 창 안에 지금 판 부품 (v0.8.1). 3D 엔진 · 프레임 간격은 아래 Display options
   Orders    : 주문 목록 (부품 종류·크기·상태·납기 필터) + 주문 1건 공정 진행 · 단계별 작업/대기/이동 시간 · 이벤트
   Schedule  : 프린터별 플레이트(배치) 간트 + 고장/PM 구간, 플레이트 표
   Equipment : 설비 카드(선택 시각 상태·지금 작업·작업자 필요) · 판 꺼내기 대기 · 상태별 시간 · 작업자 · AMR
@@ -295,7 +296,11 @@ def page_status():
             "- **Orders / Schedule / Equipment** (buttons over the 3D view) open a window that follows the replay "
             "clock: the order ledger with each order's process progress (time in work and waiting at every step), "
             "a Gantt chart of every machine and person (click a bar for details), and a card for every machine and "
-            "person with the current job, progress, end time and next job. Esc or × closes it.")
+            "person with the current job, progress, end time and next job. Esc or × closes it.\n"
+            "- **Plates**: every closed build plate with its parts laid out as in the model. Pick a plate to see it in 3D "
+            "built up to the current layer, move the layer slider (or follow the replay) and see the layer slice the laser "
+            "draws. Part shapes are simple shapes per part type, sized to the order. In 3D, printers show the plate "
+            "sinking into the resin while it prints.")
 
 
 # ------------------------------------------------------------------ Orders

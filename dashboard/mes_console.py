@@ -4,7 +4,9 @@ MES 콘솔 화면용 HTML 조각 (dashboard/mes_app.py 에서 components.html / 
 
   console_html(...)   현황 화면: 왼쪽 KPI · 공정 흐름, 가운데 3D / 2D 평면도, 오른쪽 알람(조치 필요) · 납기 임박 · 이벤트,
                       아래 설비 상태 줄 + 재생 버튼 + 타임라인(알람 시작 시각 표시). 모든 패널이 같은 재생 시각을 따름.
-                      views(mes_data.views_payload)를 주면 3D 위 Orders · Schedule · Equipment 창이 생김
+                      views(mes_data.views_payload)를 주면 3D 위 Orders · Schedule · Equipment · Plates 창이 생김
+                      [v0.8.1] Plates 창 = 판 목록 + 판 3D · 층 슬라이더 · 층 단면, 주문 상세 = 부품 3D,
+                      3D 공장 프린터 출력실에 지금 판 보내기(pushBuilds). 3D 그리기는 3D 페이지의 makePartViewer 를 씀
   topbar_html(...)    맨 위 띠 (브랜드 · 실행 조건 칸(이름 / 값) · 가정값 표시 · 종료 시각)
   plate_svg(...)      빌드 플레이트 배치 그림
   route_html(...)     주문 1건의 공정 진행 단계
@@ -476,6 +478,23 @@ _CONSOLE = r"""<!doctype html>
   #planLegend { background:rgba(255,255,255,.92); padding:3px 8px; border-radius:6px; }
   #knob { position:absolute; top:4px; width:12px; height:12px; margin-left:-6px; background:#FFFFFF; border:2px solid #1F2328;
           border-radius:50%; pointer-events:none; }
+  #wSide.wide { width:540px; }
+  canvas.pv3 { display:block; width:100%; border-radius:10px; background:linear-gradient(#FFFFFF,#ECEEF1); cursor:grab; touch-action:none; }
+  canvas.pv3:active { cursor:grabbing; }
+  #pvSlice { display:block; width:100%; height:240px; }
+  .pvbar { display:flex; align-items:center; gap:10px; margin:10px 0 2px; font-size:14px; color:#3D434B; }
+  .pvbar input[type=range] { flex:1; accent-color:#137A79; }
+  .pvbar label { display:flex; align-items:center; gap:5px; color:#6B7280; white-space:nowrap; cursor:pointer; }
+  #pvTxt { min-width:190px; text-align:right; color:#3D434B; }
+  .pcap { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; font-size:14px; margin:8px 0 6px; color:#6B7280; line-height:1.45; }
+  .pcap b { color:#1F2328; font-weight:600; }
+  .pnote { font-size:13px; color:#9CA3AF; line-height:1.45; margin:8px 0 4px; }
+  .prow { display:flex; align-items:center; gap:8px; padding:8px 8px; border-radius:8px; font-size:14px; cursor:pointer; }
+  .prow:hover { background:#F7F8F9; } .prow.sel { background:#EEF6F6; }
+  .prow b { font-weight:600; } .prow .k { flex:1; color:#3D434B; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .prow .dim { color:#6B7280; }
+  button.lnk { border:0; background:transparent; color:#137A79; font-weight:600; font-size:14px; cursor:pointer; padding:2px 4px; border-radius:6px; }
+  button.lnk:hover { background:#EAF4F4; }
 </style></head>
 <body>
 <div id="app">
@@ -487,7 +506,7 @@ _CONSOLE = r"""<!doctype html>
   </div>
   <div id="center">
     <div id="mode"><button id="m3d" class="on">3D</button><button id="m2d">Plan</button></div>
-    <div id="open"><button data-w="orders">Orders</button><button data-w="schedule">Schedule</button><button data-w="equipment">Equipment</button></div>
+    <div id="open"><button data-w="orders">Orders</button><button data-w="schedule">Schedule</button><button data-w="equipment">Equipment</button><button data-w="plates">Plates</button></div>
     <iframe id="f3d" title="3D factory replay"></iframe>
     <div id="plan"></div>
   </div>
@@ -619,6 +638,7 @@ function draw(i) {
   const x = N > 1 ? 100 * i / (N - 1) : 0;
   $('tlFill').style.width = x + '%'; $('knob').style.left = x + '%'; $('slider').value = i;
   if (typeof renderWin === 'function' && WIN) renderWin();
+  if (typeof pushBuilds === 'function') pushBuilds(fr.t);
 }
 $('alarms').addEventListener('click', e => { const b = e.target.closest('.al'); if (b) goto(+b.dataset.f); });
 function setTab(t) { tab = t; $('tDue').classList.toggle('on', t === 'due'); $('tEv').classList.toggle('on', t === 'ev');
@@ -727,6 +747,7 @@ function setMode(m) {
     const i = cur; cur = -1; draw(Math.max(i, 0));
   } else {
     call(`playhead = ${Math.max(cur, 0)}; lastTs = null;`);
+    buildsKey = ''; pushBuilds(F[Math.max(cur, 0)].t);
   }
 }
 $('m3d').onclick = () => setMode('3d');
@@ -743,8 +764,9 @@ function poll() {
 ifr.addEventListener('load', () => {
   if (typeof call('playhead') !== 'number') sync = false;       // 3D not readable: use the console's own timer
   else call(`speed = ${speed}`);
+  buildsKey = ''; setTimeout(() => pushBuilds(F[Math.max(cur, 0)].t), 300);
 });
-// ---------------------------------------------------------------- windows: orders · schedule · equipment (follow the replay clock)
+// ---------------------------------------------------------------- windows: orders · schedule · equipment · plates (follow the replay clock)
 const VW = P.views;
 let WIN = null, wTab = null, selOrder = null, selSeg = null, gRange = 'all', gFuture = true, wDirty = true;
 const tClock = t => { if (t == null) return '–'; const d = Math.floor((t + 9) / 24) + 1, hm = (t + 9) % 24;
@@ -757,18 +779,19 @@ const STATE_HOT = { Down: C.down, Blocked: C.alert, Maintenance: C.pm };
 if (!VW) $('open').style.display = 'none';
 function openWin(w) {
   WIN = w; wDirty = true; selSeg = null;
+  dropViewer(); $('wSide').innerHTML = ''; $('wSide').classList.toggle('wide', w === 'plates');
   $('win').classList.add('on');
-  $('wTitle').textContent = { orders: 'Order ledger', schedule: 'Schedule', equipment: 'Equipment wall' }[w];
+  $('wTitle').textContent = { orders: 'Order ledger', schedule: 'Schedule', equipment: 'Equipment wall', plates: 'Build plates' }[w];
   const tabs = { orders: [['all', 'All'], ['open', 'In progress'], ['late', 'Late'], ['done', 'Shipped']],
                  schedule: [['all', 'All'], ['printer', 'Printers'], ['post', 'Wash & UV'], ['people', 'People']],
-                 equipment: [] }[w];
+                 equipment: [], plates: [['all', 'All'], ['now', 'On printers'], ['wait', 'Waiting'], ['done', 'Printed']] }[w];
   wTab = tabs.length ? tabs[0][0] : null;
   $('wTabs').innerHTML = tabs.map(([k, t]) => `<button data-k="${k}" class="${k === wTab ? 'on' : ''}">${t}</button>`).join('');
   $('wTabs').style.display = tabs.length ? '' : 'none';
-  $('wSearch').style.display = w === 'orders' ? '' : 'none';
+  $('wSearch').style.display = w === 'orders' || w === 'plates' ? '' : 'none';
   renderWin();
 }
-function closeWin() { WIN = null; $('win').classList.remove('on'); }
+function closeWin() { WIN = null; dropViewer(); $('win').classList.remove('on'); }
 $('open').onclick = e => { const b = e.target.closest('button'); if (b) openWin(b.dataset.w); };
 $('wClose').onclick = closeWin;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeWin(); });
@@ -778,7 +801,7 @@ $('wSearch').oninput = () => { wDirty = true; renderWin(); };
 function renderWin() {
   if (!WIN || cur < 0) return;
   const t = F[cur].t;
-  if (WIN === 'orders') ordersView(t); else if (WIN === 'schedule') scheduleView(t); else equipmentView(t);
+  if (WIN === 'orders') ordersView(t); else if (WIN === 'schedule') scheduleView(t); else if (WIN === 'plates') platesView(t); else equipmentView(t);
 }
 
 // ---- equipment wall
@@ -800,12 +823,14 @@ function equipmentView(t) {
     const hc = op ? C.alert : STATE_HOT[st], job = segAt(VW.jobs[u], t), nx = nextAfter(VW.jobs[u], t);
     const prog = job && job[1] != null ? Math.min(1, (t - job[0]) / Math.max(1e-6, job[1] - job[0])) : null;
     const col = op ? C.alert : (P.colors[st] || '#E5E7EB');
+    const bp = (PR_PLATES[u] || []).find(q => q[4] <= t && (q[5] == null || t < q[5]));
+    const lay = bp ? `layer ${Math.round(plateState(bp, t)[1] * bp[6]).toLocaleString()} / ${bp[6].toLocaleString()} · ` : '';
     return `<div class="ec ${hc ? 'hot' : ''}" style="--hc:${hc || 'transparent'}" data-u="${u}">` +
       `<div class="n">${u}<span>${KIND_NAME[VW.kinds[u]] || VW.kinds[u] || ''}</span></div>` +
       `<div class="s"><i style="background:${col};${st === 'Idle' ? 'box-shadow:inset 0 0 0 1px #C9CED4' : ''}"></i>${op ? 'Needs an operator' : st}</div>` +
       `<div class="j" title="${esc(op ? op.join(' | ') : (job ? job[2] : ''))}">${op ? esc(op[0]) : job ? esc(job[2]) : '<span style="color:#9CA3AF">no job</span>'}</div>` +
       `<div class="pb"><i style="width:${prog == null ? 0 : (100 * prog).toFixed(0)}%"></i></div>` +
-      `<div class="f num"><span>${job ? (prog == null ? 'running' : `${(100 * prog).toFixed(0)}% · ends ${tClock(job[1])}`) : nx ? `next ${tClock(nx[0])}` : 'nothing scheduled'}</span>` +
+      `<div class="f num"><span>${lay}${job ? (prog == null ? 'running' : `${lay ? '' : (100 * prog).toFixed(0) + '% · '}ends ${tClock(job[1])}`) : nx ? `next ${tClock(nx[0])}` : 'nothing scheduled'}</span>` +
       `<span>busy ${(100 * busyShare(VW.phases[u], t, true)).toFixed(0)}%</span></div></div>`;
   };
   const personCard = p => {
@@ -835,6 +860,7 @@ $('wMain').addEventListener('click', e => {
     const row = c.dataset.u || c.dataset.p;
     openWin('schedule'); selSeg = { row, focus: true }; renderWin(); return; }
   const r = e.target.closest('tr.r'); if (r && WIN === 'orders') { selOrder = r.dataset.o; renderWin(); return; }
+  if (r && WIN === 'plates') { if (selPlate !== r.dataset.p) { selFocus = null; pvFollow = true; } selPlate = r.dataset.p; renderWin(); return; }
   const g = e.target.closest('[data-g]'); if (g && WIN === 'schedule') { const [row, k] = g.dataset.g.split('|'); selSeg = { row, k: +k }; renderWin(); }
 });
 
@@ -864,7 +890,8 @@ function ordersView(t) {
     (rows.length ? '' : '<div class="empty" style="padding:20px 8px">No orders match</div>');
   const o = VW.orders.find(x => x[0] === selOrder && x[4] <= t);
   $('wSide').classList.toggle('on', !!o);
-  if (o) $('wSide').innerHTML = orderDetail(o, t);
+  if (o) { const [top, pv, body] = slots(), [a, b] = orderDetail(o, t).split('<!--pv-->');
+    top.innerHTML = a; body.innerHTML = b; orderPartPv(o, t, pv); }
 }
 function waitingFor(o, nxt, t) {
   if (!nxt) { const last = o[9].filter(s => s[3] <= t).pop();
@@ -910,8 +937,185 @@ function orderDetail(o, t) {
     `<div><b class="num">${dur(work)}</b><span>in work</span></div>` +
     `<div><b class="num ${!done && left < 0 ? 'bad' : ''}">${done ? dur(Math.max(0, lead - work)) : left < 0 ? dur(-left) + ' late' : dur(left)}</b>` +
     `<span>${done ? 'waiting / moving' : left < 0 ? 'past due' : 'to due date'}</span></div></div>` +
-    `<div class="sec">Process progress</div><div class="tlx">${items.join('')}</div>`;
+    `<!--pv--><div class="sec">Process progress</div><div class="tlx">${items.join('')}</div>`;
 }
+
+// ---- build plates: part shapes, plate layout, layer slice (3D viewer lives in the 3D page: makePartViewer) [v0.8.1]
+const PLATES = VW ? (VW.plates || []) : [];
+const PLATE = Object.fromEntries(PLATES.map(p => [p[0], p]));
+const SUPMM = (VW && VW.supportMm) || 6, LAYER = (VW && VW.layerMm) || 0.1, SIDE = (VW && VW.plateSide) || 600;
+const CAT = (VW && VW.catalog) || {};
+const kindName = k => (CAT[k] || [k || 'Part'])[0];
+const SHAPE_NOTE = '<div class="pnote">Shapes are illustrative, drawn from the part type. Size, layout on the plate and layer count come from the model.</div>';
+const PR_PLATES = {};
+PLATES.forEach(p => { if (p[2] && p[4] != null) (PR_PLATES[p[2]] = PR_PLATES[p[2]] || []).push(p); });
+Object.values(PR_PLATES).forEach(a => a.sort((x, y) => x[4] - y[4]));
+let selPlate = null, selFocus = null, pvFollow = true, pvLayer = 0, PV = null, buildsKey = '';
+function plateState(p, t) {
+  if (p[4] == null || p[4] > t) return ['wait', 0];
+  if (p[5] == null || p[5] > t) return ['print', Math.min(1, (t - p[4]) / Math.max(1e-6, (p[5] ?? VW.end) - p[4]))];
+  return ['done', 1];
+}
+const plateH = p => p[7] + SUPMM;
+const plateParts = p => p[9].map(q => q.slice(0, 8));
+function phaseAt(u, t) { for (const g of (VW.phases[u] || [])) { if (g[1] <= t && (g[2] == null || t < g[2])) return g[0]; if (g[1] > t) break; } return 'Idle'; }
+// what each printer holds now: printing (platform in the vat) or a finished plate waiting to be taken out
+function buildsAt(t) {
+  const out = {};
+  for (const u in PR_PLATES) {
+    const list = PR_PLATES[u];
+    let p = list.find(q => q[4] <= t && (q[5] == null || t < q[5]));
+    if (p) { out[u] = { id: p[0], resin: p[1], side: SIDE, sup: SUPMM, parts: plateParts(p), built: plateState(p, t)[1] * plateH(p), done: false }; continue; }
+    const last = list.filter(q => q[5] != null && q[5] <= t).pop(), ph = phaseAt(u, t);
+    if (last && (ph === 'Blocked' || ph === 'Waiting')) out[u] = { id: last[0], resin: last[1], side: SIDE, sup: SUPMM, parts: plateParts(last), built: null, done: true };
+  }
+  for (const u of P.units) {                     // washer / UV curer: the plate of the job running now
+    if (VW.kinds[u] === 'printer') continue;
+    const job = segAt(VW.jobs[u], t), p = job ? PLATE[String(job[2]).split(/[- ]/)[0]] : null;
+    if (p) out[u] = { id: p[0] + '@' + u, resin: p[1], side: SIDE, sup: SUPMM, parts: plateParts(p), built: null, done: true };
+  }
+  return out;
+}
+function pushBuilds(t) {
+  if (!PLATES.length || mode !== '3d') return;
+  const b = buildsAt(t), key = JSON.stringify(Object.entries(b).map(([u, v]) => [u, v.id, v.done, v.built == null ? -1 : Math.round(v.built * 2)]));
+  if (key === buildsKey) return;
+  if (call(`typeof setBuilds === 'function' ? (setBuilds(${JSON.stringify(b)}), 1) : 0`) === 1) buildsKey = key;
+}
+function dropViewer() { if (PV) { try { PV.v.dispose(); } catch (e) { } PV.cv.remove(); PV = null; } }
+function viewerFor(host, key, spec, h, onPick) {
+  if (PV && PV.key === key && PV.cv.isConnected) return PV.v;
+  dropViewer();
+  let make = null; try { make = w3().makePartViewer; } catch (e) { }
+  if (!make) return null;
+  const cv = document.createElement('canvas'); cv.className = 'pv3'; cv.style.height = h + 'px'; host.appendChild(cv);
+  try { const v = make(cv, { onPick }); v.show(spec); PV = { key, v, cv }; return v; }
+  catch (e) { cv.remove(); return null; }
+}
+function slots() {
+  if (!$('sTop')) { dropViewer(); $('wSide').innerHTML = '<div id="sTop"></div><div id="sPv"></div><div id="sBody"></div>'; }
+  return [$('sTop'), $('sPv'), $('sBody')];
+}
+// layer contour (from the 3D shapes) drawn as a 2D slice of the whole plate
+function drawSlice(cv, p, segs, z, focus) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+  const m = 10, sc = Math.min(W - 2 * m, H - 2 * m) / SIDE, ox = (W - SIDE * sc) / 2, oy = (H - SIDE * sc) / 2;
+  const X = v => ox + v * sc, Y = v => oy + (SIDE - v) * sc;
+  x.fillStyle = '#F7F8F9'; x.fillRect(ox, oy, SIDE * sc, SIDE * sc);
+  x.strokeStyle = '#E8EAED'; x.lineWidth = 1;
+  for (let g = 50; g < SIDE; g += 50) { x.beginPath(); x.moveTo(X(g), oy); x.lineTo(X(g), oy + SIDE * sc); x.moveTo(ox, Y(g)); x.lineTo(ox + SIDE * sc, Y(g)); x.stroke(); }
+  x.strokeStyle = '#C9CED4'; x.strokeRect(ox, oy, SIDE * sc, SIDE * sc);
+  for (const q of p[9]) { if (q[2] == null) continue;
+    const f = q[0] === focus; x.setLineDash(f ? [] : [4, 3]); x.strokeStyle = f ? '#137A79' : '#B9BFC6'; x.lineWidth = f ? 1.5 : 1;
+    x.strokeRect(X(q[2]), Y(q[3] + q[5]), q[4] * sc, q[5] * sc);
+    if (q[3] + q[5] > z - SUPMM && z < SUPMM) { x.fillStyle = 'rgba(22,181,166,.22)'; x.fillRect(X(q[2]), Y(q[3] + q[5]), q[4] * sc, q[5] * sc); } }
+  x.setLineDash([]);
+  x.lineCap = 'round';
+  for (const s of segs) { x.strokeStyle = s[4] ? '#0E5E5D' : '#16B5A6'; x.lineWidth = s[4] ? 2.2 : 1.6;
+    x.beginPath(); x.moveTo(X(s[0]), Y(s[1])); x.lineTo(X(s[2]), Y(s[3])); x.stroke(); }
+}
+function plateStatus(p, t) {
+  const [st, f] = plateState(p, t);
+  return st === 'wait' ? ['Waiting for a printer', ''] : st === 'print' ? [`Printing ${(100 * f).toFixed(0)}%`, 'ok'] : ['Printed', 'done'];
+}
+function platesView(t) {
+  const q = $('wSearch').value.trim().toLowerCase();
+  const seen = PLATES.filter(p => p[3] <= t);
+  const rows = seen.filter(p => { const st = plateState(p, t)[0];
+    if (wTab === 'now' && st !== 'print') return false; if (wTab === 'wait' && st !== 'wait') return false; if (wTab === 'done' && st !== 'done') return false;
+    return !q || (p[0] + ' ' + p[1] + ' ' + (p[2] || '') + ' ' + p[9].map(x => x[0] + ' ' + kindName(x[1])).join(' ')).toLowerCase().includes(q); }).reverse();
+  if (!selPlate || !PLATE[selPlate] || PLATE[selPlate][3] > t)
+    selPlate = (rows.find(p => plateState(p, t)[0] === 'print') || rows[0] || seen[seen.length - 1] || [null])[0];
+  $('wSub').textContent = `${rows.length} of ${seen.length} plates closed by ${tClock(t)} · click a row · plate ${SIDE.toFixed(0)} × ${SIDE.toFixed(0)} mm`;
+  $('wMain').innerHTML = `<table class="ot"><thead><tr><th>Plate</th><th>Resin</th><th>Printer</th><th class="num">Parts</th><th class="num">Fill</th>` +
+    `<th class="num">Height</th><th class="num">Layers</th><th>Start</th><th>End</th><th>Status</th></tr></thead><tbody>` +
+    rows.map(p => { const [st, cls] = plateStatus(p, t), fill = p[9].reduce((a, x) => a + x[4] * x[5], 0) / (SIDE * SIDE);
+      return `<tr class="r ${p[0] === selPlate ? 'sel' : ''}" data-p="${p[0]}"><td><b style="font-weight:500">${p[0]}</b>${p[8] ? ' <span class="pill u">URGENT</span>' : ''}</td>` +
+        `<td>${esc(p[1])}</td><td>${p[2] || ''}</td><td class="num">${p[9].length}</td><td class="num">${(100 * fill).toFixed(0)}%</td>` +
+        `<td class="num">${p[7].toFixed(0)} mm</td><td class="num">${p[6].toLocaleString()}</td><td class="num">${p[4] == null || p[4] > t ? '' : tClock(p[4])}</td>` +
+        `<td class="num">${p[5] == null || p[4] > t ? '' : tClock(p[5])}</td><td><span class="pill ${cls}">${st}</span></td></tr>`; }).join('') + '</tbody></table>' +
+    (rows.length ? '' : '<div class="empty" style="padding:20px 8px">No plates match</div>');
+  const p = PLATE[selPlate];
+  $('wSide').classList.toggle('on', !!p);
+  if (!p) return;
+  const [top, pv, body] = slots();
+  const [st, f] = plateState(p, t), [stl, cls] = plateStatus(p, t), N = p[6];
+  const fill = p[9].reduce((a, x) => a + x[4] * x[5], 0) / (SIDE * SIDE);
+  top.innerHTML = `<div class="dh"><h3>${p[0]} <span class="pill ${cls}">${stl}</span>${p[8] ? '<span class="pill u">URGENT</span>' : ''}</h3>` +
+    `<div class="m">${esc(p[1])} resin · ${p[2] ? 'printer ' + p[2] : 'no printer yet'} · ${p[9].length} part${p[9].length > 1 ? 's' : ''} · fill ${(100 * fill).toFixed(0)}%<br>` +
+    `${N.toLocaleString()} layers of ${LAYER} mm (${SUPMM} mm supports + ${p[7].toFixed(0)} mm part) · ` +
+    (p[4] == null || p[4] > t ? `closed ${tClock(p[3])}` : `${tClock(p[4])} → ${tClock(p[5])}`) + '</div></div>';
+  const key = 'plate:' + p[0] + ':' + (selFocus || '');
+  if (!PV || PV.key !== key || !PV.cv.isConnected) {
+    pv.innerHTML = '<div class="sec">Plate in 3D<span>drag = rotate · right-drag = move · wheel = zoom · click a part</span></div><div id="pvHost"></div>' +
+      `<div class="pvbar"><input type="range" id="pvLayer" min="0" max="${N}" step="1"><span id="pvTxt" class="num"></span>` +
+      `<label><input type="checkbox" id="pvFollow" ${pvFollow ? 'checked' : ''}> follow replay</label></div>` +
+      '<div class="sec">Layer slice<span>what the laser draws on this layer</span></div><canvas id="pvSlice"></canvas>' + SHAPE_NOTE;
+    const v = viewerFor($('pvHost'), key, { side: SIDE, sup: SUPMM, resin: p[1], parts: plateParts(p), focus: selFocus }, 270,
+      oid => { selFocus = oid === selFocus ? null : oid; renderWin(); });
+    if (!v) $('pvHost').innerHTML = '<div class="empty" style="padding:8px 0">3D preview needs the WebGL 3D engine. The slice below shows the plate layout.</div>';
+    $('pvLayer').oninput = e => { pvFollow = false; $('pvFollow').checked = false; pvLayer = +e.target.value; updatePlatePv(p, t); };
+    $('pvFollow').onchange = e => { pvFollow = e.target.checked; renderWin(); };
+  }
+  updatePlatePv(p, t);
+  body.innerHTML = `<div class="sec">Parts on this plate</div>` + p[9].map(x => {
+    const o = VW.orders.find(r => r[0] === x[0]), w = x[7] ? x[5] : x[4], d = x[7] ? x[4] : x[5];
+    return `<div class="prow ${x[0] === selFocus ? 'sel' : ''}" data-focus="${x[0]}"><b class="num">${x[0]}</b>${o && o[1] ? '<span class="pill u">URGENT</span>' : ''}` +
+      `${x[8] ? '<span class="pill">reprint</span>' : ''}<span class="k">${esc(kindName(x[1]))}</span>` +
+      `<span class="num dim">${w.toFixed(0)} × ${d.toFixed(0)} × ${x[6].toFixed(0)} mm</span>` +
+      `<button class="lnk" data-order="${x[0]}">Order ›</button></div>`; }).join('');
+}
+function updatePlatePv(p, t) {
+  const [st, f] = plateState(p, t), N = p[6];
+  if (pvFollow) pvLayer = st === 'print' ? Math.round(f * N) : N;
+  const z = pvLayer * LAYER, full = pvLayer >= N;
+  if (PV && PV.key.startsWith('plate:' + p[0] + ':') && PV.v.level !== (full ? null : z)) PV.v.setLevel(full ? null : z);
+  const sl = $('pvLayer'); if (sl && document.activeElement !== sl) sl.value = pvLayer;
+  const zz = Math.max(0, Math.min(N, Math.max(1, pvLayer))) * LAYER - LAYER / 2;
+  $('pvTxt').textContent = `Layer ${pvLayer.toLocaleString()} / ${N.toLocaleString()} · ${z.toFixed(1)} mm` +
+    (z < SUPMM && pvLayer ? ' · supports' : !full ? '' : st === 'wait' && pvFollow ? ' · not started' : ' · finished');
+  const cv = $('pvSlice'); if (!cv) return;
+  const key = p[0] + ':' + pvLayer + ':' + (selFocus || '') + ':' + (PV ? 1 : 0);
+  if (cv.dataset.k === key) return; cv.dataset.k = key;
+  const segs = PV && PV.key.startsWith('plate:' + p[0] + ':') ? PV.v.slice(Math.min(zz, N * LAYER - 0.01)) : [];
+  drawSlice(cv, p, segs, zz, selFocus);
+}
+// part preview in the order detail (one part, same shape as on the plate)
+function orderPart(o, t) {
+  const ids = (o[8] || '').split(' ').filter(Boolean).filter(b => PLATE[b] && PLATE[b][3] <= t);
+  const p = ids.length ? PLATE[ids[ids.length - 1]] : null, q = p ? p[9].find(x => x[0] === o[0]) : null;
+  if (q) return { p, part: [q[0], q[1], 0, 0, q[7] ? q[5] : q[4], q[7] ? q[4] : q[5], q[6], 0] };
+  const g = o[11]; if (!g) return null;
+  const w = g[1] || Math.sqrt(g[4] || 100), d = g[2] || Math.sqrt(g[4] || 100);
+  return { p: null, part: [o[0], g[0], 0, 0, w, d, g[3] || 20, 0] };
+}
+function orderPartPv(o, t, host) {
+  const op = orderPart(o, t);
+  if (!op) { host.innerHTML = ''; dropViewer(); return; }
+  const { p, part } = op, key = 'part:' + o[0] + ':' + part[1] + ':' + part[4].toFixed(1);
+  if (!PV || PV.key !== key || !PV.cv.isConnected) {
+    host.innerHTML = `<div class="sec">Part<span>drag = rotate · wheel = zoom</span></div><div id="pvHost"></div>` +
+      `<div class="pcap"><b>${esc(kindName(part[1]))}</b><span class="num">${part[4].toFixed(0)} × ${part[5].toFixed(0)} × ${part[6].toFixed(0)} mm` +
+      ` · ${Math.ceil((part[6] + SUPMM) / LAYER).toLocaleString()} layers</span><span id="pcNow"></span>` +
+      (p ? `<button class="lnk" data-plate="${p[0]}">Plate ${p[0]} ›</button>` : '') + '</div>' + SHAPE_NOTE;
+    const v = viewerFor($('pvHost'), key, { side: Math.max(part[4], part[5]) * 1.4, sup: SUPMM, resin: (CAT[part[1]] || [])[1] || (p && p[1]), parts: [part], single: true }, 210);
+    if (!v) $('pvHost').innerHTML = '<div class="empty" style="padding:4px 0">3D preview needs the WebGL 3D engine.</div>';
+  }
+  let lv = null, now = '';
+  if (p) { const [st, f] = plateState(p, t);
+    if (st === 'wait') { lv = 0; now = ' · not printed yet'; }
+    else if (st === 'print') { lv = f * plateH(p); now = ` · printing, layer ${Math.round(f * p[6]).toLocaleString()} of ${p[6].toLocaleString()}`; } }
+  else now = ' · not on a plate yet';
+  if (PV && PV.key === key && PV.v.level !== lv) PV.v.setLevel(lv);
+  const el = $('pcNow'); if (el) el.textContent = now;
+}
+$('wSide').addEventListener('click', e => {
+  const a = e.target.closest('[data-plate]'); if (a) { selPlate = a.dataset.plate; selFocus = WIN === 'orders' ? selOrder : selFocus; pvFollow = true; openWin('plates'); return; }
+  const o = e.target.closest('[data-order]'); if (o) { selOrder = o.dataset.order; openWin('orders'); return; }
+  const f = e.target.closest('[data-focus]'); if (f && WIN === 'plates') { selFocus = f.dataset.focus === selFocus ? null : f.dataset.focus; renderWin(); }
+});
 
 // ---- schedule (gantt)
 const G_STATE = ['Running', 'Setup', 'Waiting', 'Blocked', 'Down', 'Maintenance'];

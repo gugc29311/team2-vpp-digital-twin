@@ -200,11 +200,12 @@ DEFAULT_SPEEDS = ((1, "×1"), (2, "×2"), (5, "×5"), (10, "×10"))
 REALTIME_SPEEDS = ((1, "Real time ×1"), (10, "×10"), (60, "×60 (1 s = 1 min)"), (600, "×600 (1 s = 10 min)"))
 
 
-def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layout="default"):
+def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layout="default", palette=None):
     """시각별 상태 목록 -> 3D 화면용 JSON 직렬화 가능한 dict (정적 배치 + 프레임별 변화).
 
     tracks = data.replay_tracks(...) 이면 실시간 모드: 작업자·설비를 프레임이 아니라 이벤트 시각으로 그리고 초 단위 시계.
-    layout = layout.json 내용 (dict). "default" = dashboard/layout.json 읽기, None = SLA 장비 모형 없이 예전 상자."""
+    layout = layout.json 내용 (dict). "default" = dashboard/layout.json 읽기, None = SLA 장비 모형 없이 예전 상자.
+    palette = 색 바꾸기 (MES 콘솔의 Going Gray, mes_console.PALETTE_3D). None = 기존 색 그대로 (app.py) [v0.8.0]"""
     if layout == "default":
         layout = load_layout()
     units = list(states[0]["machines"])
@@ -280,7 +281,9 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
         "rt": tracks,
         "dayNames": list(DAY_EN),
         "virtualGroups": list(VIRTUAL_GROUPS),
-        "states": [{"key": st, "label": STATE_LABELS[st], "color": STATE_COLORS[st]} for st in _STATES],
+        "states": [{"key": st, "label": STATE_LABELS[st],
+                    "color": ((palette or {}).get("states") or STATE_COLORS).get(st, STATE_COLORS[st])} for st in _STATES],
+        "palette": palette,
         "rooms": [{"key": r, "label": (geo and geo[i]["label"]) or ROOM_LABELS[r], "short": ROOM_SHORT.get(r, r),
                    "box": geo[i]["box"] if geo else list(ROOM_LAYOUT[r]), "corridor": r == "Corridor"}
                   for i, r in enumerate(rooms)],
@@ -293,9 +296,9 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
     }
 
 
-def replay3d_html(states, frame_ms=400, height=760, speeds=DEFAULT_SPEEDS, tracks=None, layout="default"):
+def replay3d_html(states, frame_ms=400, height=760, speeds=DEFAULT_SPEEDS, tracks=None, layout="default", palette=None):
     """3D Replay HTML (streamlit.components.v1.html 로 띄움). tracks 를 주면 실시간(이벤트 기반) 모드."""
-    payload = json.dumps(build_payload(states, frame_ms, speeds, tracks, layout), ensure_ascii=False,
+    payload = json.dumps(build_payload(states, frame_ms, speeds, tracks, layout, palette), ensure_ascii=False,
                          separators=(",", ":"))
     payload = payload.replace("</", "<\\/")               # </script> 로 끊기지 않게
     return _TEMPLATE.replace("__HEIGHT__", str(int(height))).replace("__PAYLOAD__", payload)
@@ -377,10 +380,13 @@ const EXT = (() => {
            x1: Math.max(...bs.map(b => b[2])), z1: Math.max(...bs.map(b => b[3])) };
 })();
 const SC = D.states.map(s => s.color);
-const ROOM_FLOOR = { 'Print Room':'#e0e7ff', 'Post-processing Room':'#e0f2fe', 'Corridor':'#e5e7eb', 'Packing Room':'#fef3c7',
-                     'Inspection Room':'#dcfce7', 'UV Room':'#fae8ff', 'Wash Room':'#ccfbf1' };
-const WORKER_BUSY = '#0d9488', WORKER_IDLE = '#ffffff';
-const ORDER_PROC = '#1e3a8a', ORDER_WAIT = '#f59e0b';
+const PAL = D.palette || {};                          // MES 콘솔 색 (Going Gray). 없으면 기존 색
+const ROOM_FLOOR = Object.assign({ 'Print Room':'#e0e7ff', 'Post-processing Room':'#e0f2fe', 'Corridor':'#e5e7eb', 'Packing Room':'#fef3c7',
+                     'Inspection Room':'#dcfce7', 'UV Room':'#fae8ff', 'Wash Room':'#ccfbf1' },
+                     PAL.floor ? Object.fromEntries(D.rooms.map(r => [r.key, PAL.floor])) : {});
+const FLOOR_LINE = PAL.floorLine || 'rgba(30,64,175,.45)';
+const WORKER_BUSY = PAL.workerBusy || '#0d9488', WORKER_IDLE = '#ffffff';
+const ORDER_PROC = PAL.orderWork || '#1e3a8a', ORDER_WAIT = PAL.orderWait || '#f59e0b';
 
 // ---------------------------------------------------------------- 카메라
 const EXC = [(EXT.x0 + EXT.x1) / 2, (EXT.z0 + EXT.z1) / 2];
@@ -465,8 +471,8 @@ const MM = 1 / 2500;                                   // 화면 1칸 = 2.5 m
 const EQ_WHITE = '#F5F5F5', EQ_SIDE = '#C9CDD1', EQ_WIN = '#1E1E1E', EQ_BASE = '#2B2B2B', EQ_GHOST = '#A7AEB5';
 const EQ_SIDE2 = '#E8EBED', EQ_DOOR = '#BEC3C8', EQ_SEAM = '#D3D7DA', EQ_TEAL = '#3CC8B4';
 // 상태 -> LED 색 (실제 장비처럼 LED 띠로 상태 표시)
-const LED = { Running: '#2EE6D6', Setup: '#7DD3FC', Idle: '#DCE3E8', Waiting: '#DCE3E8', Down: '#EF4444', Maintenance: '#F59E0B', Blocked: '#FACC15' };
-const LED_GLOW = { Running: 'rgba(46,230,214,.9)', Setup: 'rgba(125,211,252,.9)', Down: 'rgba(239,68,68,.95)', Maintenance: 'rgba(245,158,11,.9)', Blocked: 'rgba(250,204,21,.9)' };
+const LED = Object.assign({ Running: '#2EE6D6', Setup: '#7DD3FC', Idle: '#DCE3E8', Waiting: '#DCE3E8', Down: '#EF4444', Maintenance: '#F59E0B', Blocked: '#FACC15' }, PAL.led || {});
+const LED_GLOW = PAL.ledGlow || { Running: 'rgba(46,230,214,.9)', Setup: 'rgba(125,211,252,.9)', Down: 'rgba(239,68,68,.95)', Maintenance: 'rgba(245,158,11,.9)', Blocked: 'rgba(250,204,21,.9)' };
 function hex2rgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
 function mix(a, b, t) {
   const A = hex2rgb(a), B = hex2rgb(b);
@@ -1006,7 +1012,7 @@ function addSiteFloor() {
       return;
     }
     quad([[x0, 0.002, z0], [x1, 0.002, z0], [x1, 0.002, z1], [x0, 0.002, z1]], ROOM_FLOOR[r.key] || '#e5e7eb', [0, 1, 0],
-         { layer: 0.5, alpha: 0.5, stroke: 'rgba(30,64,175,.45)' });
+         { layer: 0.5, alpha: 0.5, stroke: FLOOR_LINE });
   });
   const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-3);
   for (const z of SITE.zones) {                      // 구역 경계 노란 빗금 + 구역 이름

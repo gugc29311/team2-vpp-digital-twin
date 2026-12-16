@@ -157,3 +157,74 @@ def test_catalog_fit_table_marks_too_big():
     assert "too big" in set(ft["Tiny"])                   # 큰 부품은 작은 판에 안 들어감
     assert all(isinstance(v, int) and v >= 1 for v in ft["SL-600"])
 
+
+
+def test_console_kpi_urgent_counts(res):
+    """[v0.8.0] kpi[6] 긴급 납기 준수율(완료분), kpi[7] 지연 중 긴급 — 주문 목록에서 직접 센 값과 같음."""
+    times = data.replay_times_all(120, res.end_time)
+    for t, fr in zip(times, M.console_frames(res, times)):
+        k = fr["kpi"]
+        assert len(k) == 8
+        fin = [o for o in res.orders if o.is_urgent and o.completed_time is not None and o.completed_time <= t + 1e-9]
+        exp = (sum(o.completed_time <= o.due_date + 1e-9 for o in fin) / len(fin)) if fin else None
+        assert k[6] == exp
+        late_u = sum(o.is_urgent and o.arrival_time <= t + 1e-9 and o.due_date < t - 1e-9
+                     and (o.completed_time is None or o.completed_time > t + 1e-9) for o in res.orders)
+        assert k[7] == late_u <= k[3]
+
+
+def test_feed_kinds_have_colors(res):
+    """[v0.8.0] 이벤트 피드 분류마다 점 색이 있음 (고장 = down, 점검 = pm)."""
+    from dashboard.mes_console import FEED_COLORS
+    kinds = {k for _, k, _ in M.feed_events(res)}
+    assert kinds <= set(FEED_COLORS)
+
+
+def test_replay3d_palette_is_optional(res):
+    """[v0.8.0] palette 를 안 주면 3D 색은 기존 그대로 (app.py), 주면 상태 색이 MES 색으로 바뀜."""
+    from dashboard.mes_console import MES_STATE_COLORS, PALETTE_3D
+    from dashboard.replay import STATE_COLORS
+    from dashboard.replay3d import build_payload
+    states = data.replay_states(res, data.replay_times_all(240, res.end_time)[:3])
+    base = build_payload(states)
+    assert base["palette"] is None and {s["key"]: s["color"] for s in base["states"]} == STATE_COLORS
+    gray = build_payload(states, palette=PALETTE_3D)
+    assert {s["key"]: s["color"] for s in gray["states"]} == MES_STATE_COLORS
+
+
+def test_font_is_bundled():
+    """화면 글꼴(Inter, OFL)이 저장소에 있고 콘솔 · Streamlit CSS 에 들어감 (인터넷 없이 같은 글꼴)."""
+    from dashboard import mes_console as C
+    assert C.FONT_PATH.exists() and C.FONT_PATH.with_name("Inter-OFL.txt").exists()
+    assert "@font-face" in C.font_face_css() and "InterMES" in C.MES_CSS and "__FONT__" not in C.MES_CSS
+
+
+def test_views_payload_matches_run():
+    """콘솔 창(주문 장부 · 일정 · 장비 월) 데이터: 주문 수 · 설비 상태 구간 · 주문 단계가 실행 결과와 맞음."""
+    from dashboard import mes_data as M
+    res = M.run_ext("Normal", 2, 42, "FCFS")
+    v = M.views_payload(res)
+    assert [o[0] for o in v["orders"]] == [o.order_id for o in sorted(res.orders, key=lambda o: o.arrival_time)]
+    assert set(v["phases"]) == {u.name for u in res.units}
+    assert sum(len(x) for x in v["phases"].values()) == sum(1 for p in res.machine_phases if p[3] > p[2])
+    for o in v["orders"]:
+        starts = [s[3] for s in o[9]]
+        assert starts == sorted(starts) and all(s >= o[4] - 1e-6 for s in starts)
+        if o[6] is not None:                        # 출하된 주문은 포장까지 기록이 있음
+            assert o[9] and o[9][-1][0] == "Packing" and o[9][-1][4] <= o[6] + 1e-6
+    assert any(v["people"].values())
+
+
+def test_console_windows_and_3d_tools():
+    """콘솔에 주문 · 일정 · 장비 창, 3D 에 구역 · 둘러보기 · 이름표 · 벽 · 흐름선 버튼."""
+    from dashboard import data, mes_data as M
+    from dashboard.mes_console import console_html
+    res = M.run_ext("Normal", 1, 42, "FCFS")
+    times = data.replay_times_all(120, res.end_time)
+    states = data.replay_states(res, times)
+    frames = M.console_frames(res, times, states)
+    units = [u.name for u in res.units]
+    page = console_html(frames, M.feed_events(res), states, [n for _, n, _ in M.STAGES], units, views=M.views_payload(res))
+    for key in ('data-w="orders"', 'data-w="schedule"', 'data-w="equipment"', "id=\\\"vTour\\\"", "id=\\\"tWalls\\\"",
+                "id=\\\"tFlow\\\"", "id=\\\"zones\\\""):
+        assert key in page, key

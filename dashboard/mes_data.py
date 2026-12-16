@@ -156,6 +156,7 @@ def run_ext(scenario, weeks, seed, rule, overrides=()):
 # ------------------------------------------------------------------ 현황 화면 (3D Replay 와 같은 시각)
 FEED_LIMIT = 14          # 프레임마다 보여 줄 최근 이벤트 수
 WATCH_LIMIT = 8          # 납기 위험 목록 길이
+QUEUE_ALERT = 10         # 단계 대기 주문이 이 수 이상이면 알람 (현황 화면 알람 패널 · 공정 흐름 주황) [v0.8.0]
 _STATE_COL = {"Processing": 0, "Waiting": 1, "Failed": 1, "Moving": 2}
 
 
@@ -179,16 +180,16 @@ def _feed_text(e, orders):
     if ev == "VPP_BUILD_END":
         return "print", f"{e.resource} finished {ent}"
     if ev == "INSPECTION_FAILED":
-        return "late", f"Part {ent} failed inspection → reprint"
+        return "fail", f"Part {ent} failed inspection → reprint"
     if e.entity_type == "MACHINE":
         if ev == "DOWN_START":
-            return "alarm", f"{ent} breakdown"
+            return "down", f"{ent} breakdown"
         if ev == "DOWN_END":
             return "done", f"{ent} repaired"
         if ev == "MAINTENANCE_START":
-            return "alarm", f"{ent} preventive maintenance"
+            return "pm", f"{ent} preventive maintenance"
         if ev == "CLEANING_START":
-            return "alarm", f"{ent} washing-liquid change"
+            return "pm", f"{ent} washing-liquid change"
     return None
 
 
@@ -208,7 +209,8 @@ def console_frames(res, times, states=None):
     times (3D Replay 프레임 시각과 같게) 마다 현황 화면 데이터.
       flow  : 단계별 [처리 중, 대기, 이동 중] 주문 수 (state_at 과 같은 규칙: 주문의 마지막 이벤트 기준.
               이동은 도착 공정의 단계로 셈)
-      kpi   : [완료, 납기 준수율(완료분), 진행 중, 지연 중(미완료·납기 지남), 평균 리드타임(달력 h, 완료분), 최근 24h 출하]
+      kpi   : [완료, 납기 준수율(완료분), 진행 중, 지연 중(미완료·납기 지남), 평균 리드타임(달력 h, 완료분), 최근 24h 출하,
+               긴급 납기 준수율(완료분, 없으면 None), 지연 중 긴급] (뒤 2개 v0.8.0)
       mach  : 설비별 상태 (장비 상태 6종 + Blocked)
       watch : 납기 위험 주문 [주문, 긴급, 납기까지 남은 h(음수 = 지남), 단계 이름]
       feed  : feed_events 목록에서 t 이전 마지막 번호 (+1)
@@ -263,8 +265,12 @@ def console_frames(res, times, states=None):
         open_orders = [o for o in by_arrival[:na] if o.completed_time is None or o.completed_time > t + eps]
         late_open = sum(o.due_date < t - eps for o in open_orders)
         last24 = nd - bisect_right(done_t, t - 24 + eps)
+        fin_u = [o for o in fin if o.is_urgent]
+        on_time_u = sum(o.completed_time <= o.due_date + eps for o in fin_u)
+        late_open_u = sum(o.is_urgent and o.due_date < t - eps for o in open_orders)
         kpi = [nd, (on_time / nd) if nd else None, len(open_orders), late_open,
-               round(lead, 2) if lead is not None else None, last24]
+               round(lead, 2) if lead is not None else None, last24,
+               (on_time_u / len(fin_u)) if fin_u else None, late_open_u]
         watch = sorted(open_orders, key=lambda o: o.due_date)[:WATCH_LIMIT]
         watch_rows = [[o.order_id, 1 if o.is_urgent else 0, round(o.due_date - t, 2),
                        STAGES[where[o.order_id][0]][1][3:] if o.order_id in where else "Received"]
@@ -620,3 +626,98 @@ def order_stage_breakdown(res, oid):
             acc[cur[0]][cur[1]] += max(0.0, nxt.sim_time - e.sim_time)
     return pd.DataFrame([{"Stage": name, "Work (h)": a[0], "Wait (h)": a[1], "Move (h)": a[2]}
                          for (_, name, _), a in zip(STAGES, acc)])
+
+
+# ------------------------------------------------------------------ 콘솔 창(주문 장부 · 일정 · 장비 월)용 데이터 [v0.8.0]
+_STEP_SKIP = ("LOADING", "UNLOADING")
+STEP_NAMES = {"JOB_ASSIGNMENT": "Job assignment", "BUILD_SETUP": "Print setup", "VPP_BUILD": "Printing",
+              "PART_REMOVAL": "Part removal", "WASHING": "Washing", "DRYING": "Drying", "UV_CURING": "UV curing",
+              "SUPPORT_REMOVAL": "Support removal", "SURFACE_TREATMENT": "Surface treatment",
+              "INSPECTION": "Inspection", "PACKAGING": "Packing"}
+
+
+def _r(x):
+    return None if x is None or x == float("inf") else round(float(x), 3)
+
+
+def _step_key(e):
+    """작업 단계 이벤트면 (접두어, START/END) — 이동 · 싣기/내리기 · 대기열 이벤트는 None."""
+    ev = e.event
+    if e.process == "Transport" or ev.startswith(_STEP_SKIP):
+        return None
+    if ev.endswith("_START"):
+        return ev[:-6], 0
+    if ev.endswith("_END"):
+        return ev[:-4], 1
+    return None
+
+
+def views_payload(res):
+    """
+    현황 콘솔의 창 3개(주문 장부 · 일정 간트 · 장비 월)가 재생 시각에 맞춰 그릴 데이터.
+      phases = {설비: [[상태, 시작, 끝], ...]} (machine_phases), jobs = {설비·작업자: [[시작, 끝, 내용], ...]},
+      orders = [[주문, 긴급, 부품, 수량, 접수, 납기, 완료, 재출력, 판, [[단계, 공정 묶음, 자원, 시작, 끝], ...], 판 확정], ...]
+    시각은 h (시뮬레이션 시작 = 0). 끝나지 않은 구간의 끝 = None.
+    """
+    units = [u.name for u in res.units]
+    unit_set = set(units)
+    phases = {u: [] for u in units}
+    for name, state, s, e in res.machine_phases:
+        if e > s:
+            phases[name].append([state, _r(s), _r(e)])
+    jobs = {u: [[_r(s), _r(e), lbl] for s, e, lbl in segs] for u, segs in data.unit_jobs(res).items()}
+    # 작업자 · AMR: 자원 이름이 붙은 START ~ END (대기열 이름은 '_' 가 들어 있어 제외)
+    opened, people = {}, {}
+    for e in res.log.events:
+        r = e.resource
+        if e.entity_type == "MACHINE" or not r or r in unit_set or "_" in r:
+            continue
+        if e.event.endswith("_START"):
+            opened[(r, e.entity_id, e.event[:-6])] = e.sim_time
+        elif e.event.endswith("_END"):
+            s = opened.pop((r, e.entity_id, e.event[:-4]), None)
+            if s is not None and e.sim_time > s:
+                what = e.event[:-4].replace("_", " ").title()
+                people.setdefault(r, []).append([_r(s), _r(e.sim_time), f"{what} · {e.entity_id}"])
+    for (r, ent, pre), s in opened.items():
+        people.setdefault(r, []).append([_r(s), None, f"{pre.replace('_', ' ').title()} · {ent}"])
+    for v in people.values():
+        v.sort(key=lambda x: x[0])
+    # 주문별 단계
+    by_order = {}
+    for e in res.log.events:
+        if e.entity_type == "MACHINE" or not e.order_id:
+            continue
+        k = _step_key(e)
+        if k is None:
+            continue
+        for oid in e.order_id.split(";"):
+            if oid:
+                by_order.setdefault(oid, []).append((e.sim_time, k, e.process, e.resource))
+    ob = _order_batches(res)
+    closed = {}
+    for bt in res.batches:
+        if bt.closed_time is not None:
+            for prt in bt.parts:
+                oid = prt.order.order_id
+                closed[oid] = min(closed.get(oid, bt.closed_time), bt.closed_time)
+    orders = []
+    for o in sorted(res.orders, key=lambda o: o.arrival_time):
+        steps = {}
+        for t, (pre, end), proc, rsc in sorted(by_order.get(o.order_id, []), key=lambda x: x[0]):
+            st = steps.setdefault(pre, [STEP_NAMES.get(pre, pre.replace("_", " ").title()),
+                                        STAGE_OF.get(proc, -1), set(), None, None])
+            if rsc and "_" not in rsc:
+                st[2].add(rsc)
+            if end == 0:
+                st[3] = t if st[3] is None else min(st[3], t)
+            else:
+                st[4] = t if st[4] is None else max(st[4], t)
+        rows = sorted(([n, g, " ".join(sorted(rs)), _r(s), _r(e)] for n, g, rs, s, e in steps.values() if s is not None),
+                      key=lambda x: x[3])
+        orders.append([o.order_id, int(o.priority.lower() == "urgent"), part_name(res.cfg, o.product_id), o.quantity,
+                       _r(o.arrival_time), _r(o.due_date), _r(o.completed_time), o.reworks,
+                       " ".join(b for b, _ in ob.get(o.order_id, [])), rows, _r(closed.get(o.order_id))])
+    kinds = {u.name: getattr(u, "kind", "") for u in res.units}
+    return {"end": _r(res.end_time), "units": units, "kinds": kinds, "phases": phases, "jobs": jobs,
+            "people": people, "orders": orders}

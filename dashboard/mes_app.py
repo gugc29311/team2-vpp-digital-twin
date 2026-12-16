@@ -3,7 +3,9 @@
 VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 실행하는 새 화면).
 
 메뉴
-  Status    : 3D 공장 / 2D 평면도 + 같은 시각의 공정 흐름(처리/대기/이동) · KPI · 설비(작업자 필요 표시) · 납기 위험 · 이벤트
+  Status    : 3D 공장(three.js) / 2D 평면도 + 같은 시각의 성과 · 공정 흐름(처리/대기/이동) · 알람(조치 필요) · 납기 임박 · 이벤트,
+              아래 설비 상태 줄 + 재생 · 타임라인(알람 시작 표시). 3D 위 창 3개 (v0.8.0): 주문 장부(주문별 공정 진행),
+              일정 간트(설비 · 사람), 장비 월(설비 · 작업자 카드). 3D 엔진 · 프레임 간격은 아래 Display options
   Orders    : 주문 목록 (부품 종류·크기·상태·납기 필터) + 주문 1건 공정 진행 · 단계별 작업/대기/이동 시간 · 이벤트
   Schedule  : 프린터별 플레이트(배치) 간트 + 고장/PM 구간, 플레이트 표
   Equipment : 설비 카드(선택 시각 상태·지금 작업·작업자 필요) · 판 꺼내기 대기 · 상태별 시간 · 작업자 · AMR
@@ -12,10 +14,11 @@ VPP Digital Twin — MES 콘솔 화면 (기존 dashboard/app.py 와 별도로 �
   Plates    : 플레이트별 부품 배치 그림(실제 가로×세로) · 출력시간 계산 · 부품 종류 × 기종별 판 1장 적재 수 · 계산기
 2026-12-14: 부품 카탈로그(실제 SLA 주문 크기) 반영, 영상 참고 기능 4개(실행 기록 · 작업자 필요 · 단계별 대기 · 2D 평면도)
 
-화면 색은 링크솔루션 홈페이지 색(밝은 바탕 · 청록 #3AACAC · 보라 #7161AC)에 맞춤 (2026-12-14).
+화면 색 (v0.8.0, Going Gray): 정상은 회색 농도, 이상만 색(고장 빨강 · Blocked/작업자 필요 주황 · 점검 파랑),
+청록 #137A79 는 선택 · 버튼만. 색 정의는 dashboard/mes_console.py 맨 위. 글꼴 Inter (assets/fonts, OFL).
 
 실행 (프로젝트 최상위 폴더에서):
-  python -m streamlit run dashboard/mes_app.py --theme.base light --theme.primaryColor "#3AACAC"
+  python -m streamlit run dashboard/mes_app.py --theme.base light --theme.primaryColor "#137A79"
 """
 import os
 import sys
@@ -34,8 +37,8 @@ import streamlit.components.v1 as components
 from dashboard import data
 from dashboard import mes_data as M
 from dashboard.i18n import STAGE_EN, fmt_time
-from dashboard.mes_console import (MES_CSS, MES_STATE_COLORS, console_html, grid_svg, kpi_tiles, plan_payload,
-                                   plate_svg, route_html, topbar_html)
+from dashboard.mes_console import (CHART, MES_CSS, MES_STATE_COLORS, MES_STATE_INK, console_html, grid_svg, kpi_tiles,
+                                   plan_payload, plate_legend_html, plate_svg, route_html, topbar_html)
 from dashboard.replay3d import load_layout
 from src.analysis.kpi import ORDER_STAGES
 from src.entities.order import POST_PROCESSES
@@ -44,12 +47,11 @@ from src.experiments.scenarios import preset_rule
 from src.scheduler.dispatch import RULES
 
 PAGES = ("Status", "Orders", "Schedule", "Equipment", "KPIs", "Run", "Plates")
-PAGE_ICONS = {"Status": "◉", "Orders": "☰", "Schedule": "▤", "Equipment": "⚙", "KPIs": "◔", "Run": "▶", "Plates": "▦"}
 ASSUMPTION_NOTE = "Results are based on assumed values (not yet confirmed by the company interview)"
 DEFAULT_RULE = SimConfig.from_parameters().DEFAULT_SCHEDULING_RULE
 DEFAULT_PARAMS = ("Normal", 1, 42, DEFAULT_RULE, ())
 PLOT_LAYOUT = dict(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                   font=dict(color="#333333"))
+                   font=dict(color="#1F2328", size=14, family="InterMES, Pretendard, system-ui, sans-serif"), colorway=[CHART["main"], CHART["wait"], CHART["second"]])
 
 
 # ------------------------------------------------------------------ 계산 (캐시)
@@ -70,6 +72,11 @@ def get_console(params, step_min):
     times = data.replay_times_all(step_min, res.end_time)
     states = data.replay_states(res, times)
     return states, M.console_frames(res, times, states), M.feed_events(res)
+
+
+@st.cache_data(show_spinner=False, max_entries=6)
+def get_views(params):
+    return M.views_payload(get_res(params))
 
 
 @st.cache_data(show_spinner=False, max_entries=6)
@@ -153,15 +160,16 @@ def fmt_value(v):
 
 def run_text(params, res):
     scenario, weeks, seed, rule, ov = params
-    chips = [f"Scenario <b>{scenario}</b>", f"<b>{weeks}</b> wk", f"seed <b>{seed}</b>", f"dispatch <b>{rule}</b>",
-             f"λ <b>{res.cfg.arrival_rate_per_week:.0f}</b>/wk", f"<b>{len(res.orders)}</b> orders",
-             f"<b>{len(res.batches)}</b> plates"]
+    # 맨 위 줄 항목 [(이름, 값), ...]
+    items = [("Scenario", scenario), ("Period", f"{weeks} week{'s' if weeks != 1 else ''}"), ("Seed", seed),
+             ("Dispatch", rule), ("Arrivals", f"λ {res.cfg.arrival_rate_per_week:.0f}/wk"),
+             ("Orders", len(res.orders)), ("Plates", len(res.batches))]
     bn, bv = get_summary(params)["bottleneck"]
     if bn:
-        chips.append(f"bottleneck <b>{data.RESOURCE_LABELS.get(bn, bn)} {bv:.0%}</b>")
+        items.append(("Bottleneck", f"{data.RESOURCE_LABELS.get(bn, bn)} {bv:.0%}"))
     if ov:
-        chips.append(f"<b>{len(ov)}</b> changed setting{'s' if len(ov) > 1 else ''}")
-    return chips
+        items.append(("Changed", f"{len(ov)} setting{'s' if len(ov) > 1 else ''}"))
+    return items
 
 
 # ------------------------------------------------------------------ 화면 틀
@@ -183,8 +191,7 @@ if "mes_nav" not in st.session_state:
     st.session_state["mes_nav"] = q if q in PAGES else "Status"
 
 st.markdown(topbar_html(run_text(params, res), fmt_time(res.end_time), warn=ASSUMPTION_NOTE), unsafe_allow_html=True)
-page = st.segmented_control("Menu", PAGES, key="mes_nav", format_func=lambda p: f"{PAGE_ICONS[p]}  {p}",
-                            label_visibility="collapsed")
+page = st.segmented_control("Menu", PAGES, key="mes_nav", label_visibility="collapsed")
 if page is None:                                         # 같은 메뉴를 다시 눌러 선택이 풀린 경우
     page = st.session_state.get("_last_page", "Status")
 st.session_state["_last_page"] = page
@@ -251,16 +258,8 @@ def run_log_frame():
 
 # ------------------------------------------------------------------ Status
 def page_status():
-    c1, c2 = st.columns([3, 1])
-    with c1:
-        note("Left and right panels follow the replay clock: press ▶ Play, drag the slider, or jump a day. "
-             "Switch <b>3D / 2D plan</b> at the top-left of the factory. Panels show the state <b>at that moment</b>; "
-             "<b>⚠ operator</b> = a printer needs a person (finished plate waiting to be unloaded, or plates queued "
-             "outside working hours).")
-    with c2:
-        step = st.select_slider("Frame step", options=[15, 30, 60, 120], value=30 if params[1] == 1 else 60,
-                                format_func=lambda m: f"{m} min", key="st_step", label_visibility="collapsed",
-                                help="Time between replay frames — shorter is smoother but slower to prepare")
+    engine = st.session_state.get("st_engine") or "WebGL"
+    step = st.session_state.get("st_step", 30 if params[1] == 1 else 60)
     states3d, frames, feed = get_console(params, step)
     if not frames:
         st.info("No simulated period to show.")
@@ -268,23 +267,35 @@ def page_status():
     stage_names = [name for _, name, _ in M.STAGES]
     units = [u.name for u in res.units]
     components.html(console_html(frames, feed, states3d, stage_names, units, height=820,
-                                 plan=plan_payload(units, list(data.ROOM_LAYOUT))), height=830)
-    with st.expander("How to read this screen"):
+                                 plan=plan_payload(units, list(data.ROOM_LAYOUT)),
+                                 engine="classic" if engine == "Classic" else "gl", views=get_views(params)), height=830)
+    with st.expander("Display options · how to read this screen"):
+        o1, o2, _ = st.columns([1, 1, 2])
+        with o1:
+            st.segmented_control("3D engine", ["WebGL", "Classic"], default="WebGL", key="st_engine",
+                                 help="WebGL = three.js view. Classic = the original canvas drawing, if WebGL "
+                                      "does not work in this browser")
+        with o2:
+            st.select_slider("Replay frame step", options=[15, 30, 60, 120], value=step,
+                             format_func=lambda m: f"{m} min", key="st_step",
+                             help="Time between replay frames. Shorter is smoother but slower to prepare")
         st.markdown(
-            "- **Process flow**: orders at each stage *right now*, split into **work** (being processed), **wait** "
-            "(queued for a worker / machine, or paused out of hours) and **move** (on the way to that stage: shelf → AMR → "
-            "shelf). Same rule as the time query `state_at` (an order sits where its latest event put it).\n"
-            "- **KPI**: counted from the start up to the replay time. On-time rate uses shipped orders only.\n"
-            "- **Due-date watch**: open orders with the nearest due date (negative = already late).\n"
-            "- **Events**: urgent orders received, plates closed, print start/end, shipments, failed inspections, "
-            "breakdowns and maintenance.\n"
-            "- **⚠ operator** (Equipment chips, purple outline in the 2D plan): the printer needs a person — a finished "
-            "plate is waiting to be unloaded, plates are queued but can only be loaded in working hours, or it is "
-            "Blocked with no empty platform.\n"
-            "- **2D plan**: rooms and machines from layout.json (same positions as 3D); dots = workers in that room "
-            "(filled = busy).\n"
-            "- The 3D factory is the same replay as in the original dashboard (layout approximated from the "
-            "LINCSOLUTION factory picture).")
+            "- **Performance**: counted from the start up to the replay time. On-time rate uses shipped orders only.\n"
+            "- **Process flow**: orders at each stage right now, split into **work** (being processed), **wait** "
+            "(queued, or paused out of hours) and **move** (on the way to that stage).\n"
+            "- **Needs attention**: machine down or urgent order past due (red), printer needs an operator or a stage "
+            f"has {M.QUEUE_ALERT}+ orders waiting (orange), maintenance (blue). Click a row to jump to when it started; "
+            "marks on the timeline show the same moments.\n"
+            "- **Due soon / Events**: open orders with the nearest due date, and the event log.\n"
+            "- **Bottom bar**: state of every machine, play / pause, day jump, speed and the timeline.\n"
+            "- **3D / Plan**: grey = normal, colour only for what needs action. Drag = move, right-drag (or Shift+drag) = rotate / tilt, "
+            "wheel = zoom to the cursor, hover = details, double-click a machine = fly close. See-through machines are not in the model. Room buttons at the "
+            "bottom fly to a room, **Tour** visits the rooms in process order, **Labels / Walls / Flow** switch name "
+            "tags, room walls and the order route on or off. Plan: wheel = zoom, drag = move, double-click = fit.\n"
+            "- **Orders / Schedule / Equipment** (buttons over the 3D view) open a window that follows the replay "
+            "clock: the order ledger with each order's process progress (time in work and waiting at every step), "
+            "a Gantt chart of every machine and person (click a bar for details), and a card for every machine and "
+            "person with the current job, progress, end time and next job. Esc or × closes it.")
 
 
 # ------------------------------------------------------------------ Orders
@@ -350,8 +361,8 @@ def page_orders():
     with left:
         st.markdown("##### Where did this order spend its time?")
         fig = go.Figure()
-        for col, color, label in (("Work (h)", "#3AACAC", "Work"), ("Wait (h)", "#E0B12E", "Wait"),
-                                  ("Move (h)", "#8A97AB", "Move")):
+        for col, color, label in (("Work (h)", CHART["work"], "Work"), ("Wait (h)", CHART["wait"], "Wait"),
+                                  ("Move (h)", CHART["move"], "Move")):
             fig.add_trace(go.Bar(y=br["Stage"], x=br[col], name=label, orientation="h", marker=dict(color=color),
                                  hovertemplate="%{y} · " + label + ": %{x:.1f} h<extra></extra>"))
         fig.update_layout(**PLOT_LAYOUT, barmode="stack", height=250, margin=dict(l=10, r=10, t=10, b=10),
@@ -393,15 +404,15 @@ def page_schedule():
     rows = printers + others
     fig = go.Figure()
     pb = bf[bf["_start"].notna()]
-    for urgent, color, name in ((False, "#3AACAC", "Plate (normal)"), (True, "#7161AC", "Plate with urgent parts")):
+    for urgent, color, name in ((False, "#8A929C", "Plate (normal)"), (True, CHART["urgent"], "Plate with urgent parts")):
         sub = pb[(pb["Urgent parts"] > 0) == urgent]
         if sub.empty:
             continue
         end = sub["_end"].fillna(res.end_time)
         fig.add_trace(go.Bar(
             y=sub["Printer"], x=end - sub["_start"], base=sub["_start"], orientation="h", name=name,
-            marker=dict(color=color, line=dict(color="#F7F7F7", width=1)), text=sub["Plate"], textposition="inside",
-            insidetextanchor="middle", textfont=dict(size=10),
+            marker=dict(color=color, line=dict(color="#FFFFFF", width=1)), text=sub["Plate"], textposition="inside",
+            insidetextanchor="middle", textfont=dict(size=10, color="#FFFFFF"),
             customdata=sub[["Plate", "Parts", "Fill", "Max height (mm)", "Print start", "Print end", "Urgent parts"]].values,
             hovertemplate="<b>%{customdata[0]}</b> · %{customdata[1]} parts · fill %{customdata[2]:.0%}<br>"
                           "max height %{customdata[3]} mm · urgent parts %{customdata[6]}<br>"
@@ -416,7 +427,7 @@ def page_schedule():
         fig.add_trace(go.Bar(
             y=sub["unit"], x=sub["end"] - sub["start"], base=sub["start"], orientation="h",
             name=stt if stt != "Running" else "Washer / UV running",
-            marker=dict(color=MES_STATE_COLORS[stt] if stt != "Running" else "#137A79"), opacity=0.9,
+            marker=dict(color=MES_STATE_COLORS[stt] if stt != "Running" else CHART["wait"]), opacity=0.9,
             customdata=[[stt, fmt_time(a), fmt_time(b)] for a, b in zip(sub["start"], sub["end"])],
             hovertemplate="%{y} · %{customdata[0]}<br>%{customdata[1]} → %{customdata[2]}<extra></extra>"))
     tv, tl = time_ticks(res.end_time)
@@ -427,7 +438,7 @@ def page_schedule():
     fig.update_yaxes(categoryorder="array", categoryarray=list(reversed(rows)), title=None)
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
     note("Each bar = one build plate on a printer (setup + printing). Drag the range bar under the chart to zoom. "
-         "Red = breakdown, amber = preventive maintenance, yellow = Blocked (finished build waiting for an empty platform).")
+         "Red = breakdown, blue = preventive maintenance, orange = Blocked (finished build waiting for an empty platform).")
     shown = [c for c in bf.columns if not c.startswith("_")]
     st.dataframe(bf[shown], hide_index=True, width="stretch", height=320,
                  column_config={"Fill": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1)})
@@ -453,14 +464,13 @@ def page_equipment():
     cols = st.columns(len(now))
     for col, (u, (stt, job)) in zip(cols, now.items()):
         r = ut.loc[u] if u in ut.index else None
-        color = MES_STATE_COLORS.get(stt, "#C7C7C7")
+        color, ink = MES_STATE_COLORS.get(stt, "#E3E6EA"), MES_STATE_INK.get(stt, "#1F2328")
         util = pct(r["Utilization (Running+Setup)"]) if r is not None else "–"
         why = need.get(u, [])
-        flag = (f'<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:#EFECF7;color:#7161AC;'
-                f'font-size:12px"><b>⚠ Operator needed</b><br>{"<br>".join(why)}</div>') if why else ""
+        flag = (f'<div class="mes-flag"><b>⚠ Operator needed</b><br>{"<br>".join(why)}</div>') if why else ""
         col.markdown(
-            f'<div class="mes-card" style="{"border-color:#7161AC" if why else ""}"><h4>{u} · {r["Type"] if r is not None else ""}</h4>'
-            f'<span class="mes-badge" style="background:{color}">{stt}</span>{flag}'
+            f'<div class="mes-card{" alert" if why else ""}"><h4>{u} · {r["Type"] if r is not None else ""}</h4>'
+            f'<span class="mes-badge" style="background:{color};color:{ink}">{stt}</span>{flag}'
             f'<div class="small" style="margin:6px 0 8px;min-height:18px">{job or "no job"}</div>'
             f'<div class="big">{util}</div><div class="small">utilization (running + setup)</div>'
             f'<div class="small" style="margin-top:6px">jobs {int(r["Jobs"]) if r is not None else "–"} · parts/week '
@@ -523,7 +533,7 @@ def page_kpis():
         if not stg.empty:
             labels = [STAGE_EN[key] for key, _ in ORDER_STAGES]
             means = [float(stg[key].mean()) for key, _ in ORDER_STAGES]
-            fig = go.Figure(go.Bar(y=labels, x=means, orientation="h", marker=dict(color="#3AACAC"),
+            fig = go.Figure(go.Bar(y=labels, x=means, orientation="h", marker=dict(color=CHART["main"]),
                                    text=[f"{m:.1f} h" for m in means], textposition="outside", cliponaxis=False,
                                    hovertemplate="%{y}: %{x:.2f} h<extra></extra>"))
             fig.update_layout(**PLOT_LAYOUT, height=280, margin=dict(l=10, r=50, t=10, b=10), showlegend=False)
@@ -535,9 +545,9 @@ def page_kpis():
         d = s["daily"]
         if not d.empty:
             fig = go.Figure()
-            fig.add_trace(go.Bar(x=d["day"], y=d["throughput"], name="Shipped", marker=dict(color="#3AACAC")))
+            fig.add_trace(go.Bar(x=d["day"], y=d["throughput"], name="Shipped", marker=dict(color=CHART["wait"])))
             fig.add_trace(go.Scatter(x=d["day"], y=d["wip_mean"], name="WIP (mean)", mode="lines+markers",
-                                     line=dict(color="#7161AC", width=2), yaxis="y2"))
+                                     line=dict(color=CHART["second"], width=2), yaxis="y2"))
             fig.update_layout(**PLOT_LAYOUT, height=280, margin=dict(l=10, r=10, t=10, b=10), hovermode="x unified",
                               legend=dict(orientation="h", y=1.05, x=0, yanchor="bottom"),
                               yaxis2=dict(overlaying="y", side="right", showgrid=False, rangemode="tozero"))
@@ -606,10 +616,9 @@ def _widget(p, cur, default):
     if cur[0] != kind or len(nums) != len(names):           # 기본값 분포 종류가 다르면 편집하지 않고 그대로
         st.text_input(label, value=fmt_value(cur), disabled=True, key=key + "_ro", help=hlp)
         return cur
-    st.markdown(f"<div style='font-size:14px;margin-bottom:-6px'>{label}"
-                f"{f' <span class=mes-note>({unit})</span>' if unit else ''}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='mes-group'>{label}</div>", unsafe_allow_html=True)
     cs = st.columns(len(names))
-    vals = [cs[i].number_input(n, min_value=float(p.get("min", 0.0)), value=float(nums[i]), step=0.1 if nums[i] < 10 else 1.0,
+    vals = [cs[i].number_input(f"{n} ({unit})" if unit else n, min_value=float(p.get("min", 0.0)), value=float(nums[i]), step=0.1 if nums[i] < 10 else 1.0,
                                key=f"{key}_{i}", help=hlp if i == 0 else None, format="%g")
             for i, n in enumerate(names)]
     return M.make_dist(kind, vals, unit)
@@ -713,11 +722,8 @@ def page_plates():
             if o is not None:
                 r["name"] = M.part_name(cfg, o.product_id)
                 r["label"] = short.get(o.product_id, "")
-        components.html(f"<div style='background:#F7F7F7'>{plate_svg(layout, side, size=460, title=bid)}</div>"
-                        "<div style='font:12px system-ui;color:#7A7A7A;text-align:center;margin-top:4px'>"
-                        "<span style='color:#5BCCC7'>■</span> normal &nbsp; <span style='color:#7161AC'>■</span> urgent "
-                        "&nbsp; <span style='color:#8A97AB'>■</span> reprint &nbsp;· hover a part for details</div>",
-                        height=500)
+        components.html(f"<div style='background:#FFFFFF'>{plate_svg(layout, side, size=460, title=bid)}</div>"
+                        + plate_legend_html(), height=500)
         unplaced = sum(not r["placed"] for r in layout)
         if cfg.PLATE_PART_GAP_MM is not None:
             note(f"Each part is drawn at its real footprint (width × depth), {gap:g} mm apart, rotated 90° if it helps. "
@@ -763,17 +769,17 @@ def page_plates():
     fills = pd.DataFrame([{"Plate": x.batch_id, "Fill": x.total_area / plate, "Urgent": x.has_urgent,
                            "Parts": x.n_parts} for x in batches])
     fig = go.Figure(go.Bar(x=fills["Plate"], y=fills["Fill"],
-                           marker=dict(color=["#7161AC" if u else "#3AACAC" for u in fills["Urgent"]]),
+                           marker=dict(color=[CHART["urgent"] if u else CHART["normal"] for u in fills["Urgent"]]),
                            customdata=fills[["Parts"]].values,
                            hovertemplate="%{x} · fill %{y:.0%} · %{customdata[0]} parts<extra></extra>"))
     if cfg.BATCH_FILL_RATIO:
-        fig.add_hline(y=cfg.BATCH_FILL_RATIO, line=dict(color="#7A7A7A", dash="dot"),
+        fig.add_hline(y=cfg.BATCH_FILL_RATIO, line=dict(color=CHART["line"], dash="dot"),
                       annotation_text=f"close at {cfg.BATCH_FILL_RATIO:.0%}", annotation_position="top left")
     fig.update_layout(**PLOT_LAYOUT, height=240, margin=dict(l=10, r=10, t=10, b=10), showlegend=False)
     fig.update_yaxes(tickformat=".0%", range=[0, 1.05], gridcolor="rgba(0,0,0,0.07)")
     fig.update_xaxes(showticklabels=len(fills) <= 40)
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    note("Purple = plate with urgent parts. Plates below the line were closed by the max-wait rule (T) or "
+    note("Dark = plate with urgent parts. Plates below the line were closed by the max-wait rule (T) or "
          "because the next part did not fit on the plate.")
 
     if cfg.PART_CATALOG:
@@ -813,7 +819,7 @@ def page_plates():
     ww, dd = (w, d) if (int((side - gap) // (w + gap)) * int((side - gap) // (d + gap))) >= \
                        (int((side - gap) // (d + gap)) * int((side - gap) // (w + gap))) else (d, w)
     nc, nr = max(0, int((side - gap) // (ww + gap))), max(0, int((side - gap) // (dd + gap)))
-    components.html(f"<div style='background:#F7F7F7'>{grid_svg(side, ww, dd, nc, nr, cap['per_plate'], size=320, gap=gap)}</div>",
+    components.html(f"<div style='background:#FFFFFF'>{grid_svg(side, ww, dd, nc, nr, cap['per_plate'], size=320, gap=gap)}</div>",
                     height=340)
     note("Drawn: the number of parts the model would put on one plate (the smaller of grid fit and the close rule). "
          "Printing time depends only on the tallest part, so filling the plate lowers the time per part.")

@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.7.5** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.8.0** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -17,7 +17,7 @@ python main.py --quiet --trace O001              # 주문 1건 추적
 python main.py --quiet --at "Day 2 10:00"        # 그 시각의 공장 상태
 
 python -m streamlit run dashboard/app.py                         # 대시보드
-python -m streamlit run dashboard/mes_app.py --theme.base light  # MES 콘솔
+python -m streamlit run dashboard/mes_app.py --theme.base light --theme.primaryColor "#137A79"  # MES 콘솔
 
 python -m pytest                                 # 로직 테스트
 python -m pytest -m slow                         # 가정값 회귀 테스트
@@ -27,6 +27,16 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
 `urgent` (긴급 규칙), `night` (밤 · 주말), `queue_limits` (큐 상한), `recommended` (프리셋 비교),
 `sensitivity` (추정값 ±30% · 충전률), `stability` (워밍업), `validity` (공개 자료 대조).
 메모리가 부족하면 `--jobs 2`. 결과는 `outputs/` (git 에 올리지 않음).
+
+## MES 콘솔 (v0.8.0)
+
+`dashboard/mes_app.py`. 맨 위에 실행 조건 · 종료 시각, 메뉴 Status · Orders · Schedule · Equipment · KPIs · Run · Plates.
+
+- **Status**: 가운데 3D 공장(three.js) / 2D 평면도, 왼쪽 성과 · 공정 흐름, 오른쪽 조치 필요 알람 · 납기 임박 · 이벤트,
+  아래 설비 상태 줄 · 재생 · 타임라인. 모든 패널이 같은 재생 시각을 따른다.
+- **3D 위 창**: Orders(주문 장부 + 주문별 공정 진행), Schedule(설비 · 사람 간트), Equipment(설비 · 작업자 카드). 재생 중에도 열 수 있다.
+- **3D 조작**: 드래그 = 이동, 오른쪽 드래그 = 회전, 휠 = 커서 쪽 확대, 두 번 클릭 = 설비 앞으로, 방 버튼 · Tour · Labels / Walls / Flow.
+- 색: 정상은 회색, 이상만 색(고장 빨강 · 작업자 필요 주황 · 점검 파랑). 글꼴 Inter(OFL)와 three.js(MIT)는 `dashboard/assets` 에 넣어 인터넷 없이 동작.
 
 ## 모델
 
@@ -106,7 +116,7 @@ src/model/          시뮬레이션 · 설정 · 주문 생성
 src/entities/       주문 · 부품 · 판      src/resources/  설비 · 작업자
 src/scheduler/      프린터 순서 규칙      src/analysis/   KPI · 용량
 src/experiments/    실험 · 프리셋         src/validation/ 교차 검증
-dashboard/          대시보드 · MES 콘솔
+dashboard/          대시보드 · MES 콘솔 (3D: replay3d_gl.py = three.js, replay3d.py = Classic)
 tests/ · docs/      테스트 · 검증과 가정값 문서
 ```
 

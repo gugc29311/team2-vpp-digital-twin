@@ -411,11 +411,15 @@ def page_status():
         return
     sm = get_summary(params)
     kk = sm["kpis"]
+    # 위 타일 = 실행 전체(끝난 시점) 값, 아래 Performance 카드 = 재생 시각까지의 값 → 타일에 'whole run' 표시
+    whole = f"whole {params[1]}-wk run"
+    lt_val, lt_sub = lead_text(kk)
     st.markdown(kpi_tiles([
-        ("On-time rate", pct(kk["on_time_all"]), f"urgent {pct(kk['on_time_urgent'])}", tone_rate(kk["on_time_all"])),
-        ("Throughput", num(kk["throughput_per_week"], "", 0), "orders shipped / week", ""),
-        ("Mean lead time", *lead_text(kk), ""),
-        ("Printer load ρ", pct(kk["printer_rho"]), "≥ 70% critical zone", tone_rho(kk["printer_rho"])),
+        ("On-time rate", pct(kk["on_time_all"]), f"{whole} · urgent {pct(kk['on_time_urgent'])}",
+         tone_rate(kk["on_time_all"])),
+        ("Throughput", num(kk["throughput_per_week"], "", 1), f"{whole} · orders shipped / week", ""),
+        ("Mean lead time", lt_val, f"{whole} · {lt_sub}", ""),
+        ("Printer load ρ", pct(kk["printer_rho"]), f"{whole} · ≥ 70% critical zone", tone_rho(kk["printer_rho"])),
     ], hero=True), unsafe_allow_html=True)
     stage_names = [name for _, name, _ in M.STAGES]
     units = [u.name for u in res.units]
@@ -436,6 +440,8 @@ def page_status():
             f"- **Start**: the model first runs a {M.WARMUP_WEEKS}-week warm-up (not replayed) so the factory is already busy "
             "when the replay starts, as in the report. Day numbers count from the very start, so the replay begins on "
             f"Day {int(M.measure_start(res) // 24) + 1}.\n"
+            "- **Top tiles**: the whole run after the warm-up (the same numbers as the KPIs page). They do not move "
+            "with the replay; the Performance panel below does.\n"
             "- **Performance**: orders received after the warm-up, up to the replay time — the same rules as the KPIs page: "
             "an open order past its due date counts as late, lead time is in working hours. **Open orders** = every "
             "unshipped order in the factory.\n"
@@ -709,7 +715,7 @@ def page_kpis():
     s = get_summary(params)
     k = s["kpis"]
     st.markdown(kpi_tiles([
-        ("Throughput", num(k["throughput_per_week"], "", 0), "orders shipped / week", ""),
+        ("Throughput", num(k["throughput_per_week"], "", 1), "orders shipped / week", ""),
         ("On-time rate", pct(k["on_time_all"]), f"all orders · screen goal {M.ON_TIME_GOOD:.0%}", tone_rate(k["on_time_all"])),
         ("On-time (normal)", pct(k["on_time_normal"]), "", tone_rate(k["on_time_normal"])),
         ("On-time (urgent)", pct(k["on_time_urgent"]), "", tone_rate(k["on_time_urgent"])),
@@ -760,7 +766,7 @@ def page_kpis():
             r = rt.sort_values("Bottleneck metric")
             vals = [float(v) for v in r["Bottleneck metric"]]
             names = [data.RESOURCE_LABELS.get(x, x) for x in r["resource"]]
-            cols = ["#DC2626" if v >= 0.70 else ("#F2A900" if v >= 0.50 else CHART["main"]) for v in vals]
+            cols = ["#C62828" if v >= 0.70 else ("#F2A900" if v >= 0.50 else CHART["main"]) for v in vals]
             fig = go.Figure(go.Bar(y=names, x=vals, orientation="h", marker=dict(color=cols),
                                    text=[f"{v:.0%}" for v in vals], textposition="outside", cliponaxis=False,
                                    hovertemplate="%{y}: %{x:.1%}<extra></extra>"))
@@ -775,7 +781,7 @@ def page_kpis():
         names = ["All orders", "Normal", "Urgent"]
         vals = [k["on_time_all"], k["on_time_normal"], k["on_time_urgent"]]
         if all(v is not None and v == v for v in vals):
-            cols = ["#DC2626" if v < M.ON_TIME_WARN else ("#F2A900" if v < M.ON_TIME_GOOD else CHART["main"]) for v in vals]
+            cols = ["#C62828" if v < M.ON_TIME_WARN else ("#F2A900" if v < M.ON_TIME_GOOD else CHART["main"]) for v in vals]
             fig = go.Figure(go.Bar(x=names, y=vals, marker=dict(color=cols), text=[f"{v:.0%}" for v in vals],
                                    textposition="outside", cliponaxis=False,
                                    hovertemplate="%{x}: %{y:.1%}<extra></extra>"))

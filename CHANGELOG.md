@@ -1,106 +1,139 @@
 # Changelog
 
+## v1.0.0 - 2026.12.19
+
+첫 정식 버전. v0.9.2 를 점검하며 찾은 화면 · 문서 문제를 고치고 README 를 다시 정리. 모델 · 설정 · 결과 숫자는 그대로.
+
+### Fixed
+- Status 위 큰 타일 4개(실행 전체 값)와 아래 Performance 칸(재생 시각까지의 값)이 같은 이름으로 다른 숫자를 보이던 것
+  (재생 처음에 위는 85.7%, 아래는 '–'). 타일 부제에 'whole N-wk run' 을 붙이고, Display options 설명에 두 숫자의 차이를 적음
+- 처리량(주당 출하) 타일을 소수 1자리로: 같은 KPIs 화면의 보고서 비교 표(9.5)와 타일(10)이 달라 보이던 것
+- KPIs 새 그래프 2개(자원별 부하율 · 납기 준수율)의 빨강을 화면 공통 고장 색 `#C62828` 로 (`#DC2626` 이던 것)
+
+### Docs
+- README: 줄글을 표 · 짧은 목록으로 바꿔 다시 정리 (한눈에 보기, 실행, 실험 스크립트 표, 모델, 결과, 프리셋, MES 콘솔, 한계,
+  값 바꾸기, 폴더). 본문의 버전 표기를 빼고, v0.9.x 의 운반 · 복도 · 주문 수량 결과와 MES 콘솔 기능(발표 모드 · 위 타일 ·
+  AMR 충전 표시)을 넣음. MES 콘솔 실행 명령은 `.streamlit/config.toml` 이 테마를 정하므로 짧게
+- `docs/VPP_검증_문서.md` 남은 한계 2번: v0.9.2 옵션(`CORRIDOR_WORKER_CARRY` · `AMR_PRECHECK_BATTERY`)까지 반영
+- `src/__init__.py` 버전 1.0.0
+
 ## v0.9.2 - 2026.12.19
 
-v0.9.0 · v0.9.1 의 "남은 한계" 중 풀 수 있는 것을 정리. 새 설정은 **모두 기본 꺼짐** (기본 결과 · 난수 순서는 v0.9.1 과 같음. `pytest` 464개 + 느린 회귀 2개 통과).
+v0.9.0 · v0.9.1 에서 남은 한계 중 풀 수 있는 것. 새 설정은 모두 기본 꺼짐 (기본 결과 · 난수 순서는 v0.9.1 과 같음).
 
-### 모델 (기본 꺼짐)
-- `CORRIDOR_WORKER_CARRY` (기본 False): 켜면 사람이 직접 나르는 운반 (`TRANSPORT_MODE = "worker"`) 도 복도 칸을 쓴다 (걷기와 같은 방식). `CORRIDOR_LANE_CAPACITY` 가 켜져 있어야 함. 복도 대기는 `corridor_jams` 에 `WORKER` 로 기록되고 교차검증(이동시간 = 거리 ÷ 속도 + 복도 대기)에도 반영.
-- `AMR_PRECHECK_BATTERY` (기본 False): 켜면 AMR 이 운반을 맡기 전에 이 운반 (빈 차 이동 + 적재 + 주행 + 하역) 을 마칠 배터리가 모자라면 먼저 충전한다 (기본은 운반을 끝낸 뒤에만 판단). `AMR_BATTERY_ACTIVE_H` 가 켜져 있어야 함. 충전하는 동안 그 일은 기다린다.
-- `AMR_CHARGER` (충전소 방) 는 v0.9.0 부터 설정이었음. 이번에 Run 화면에서 고를 수 있고 3D 충전 패드가 그 방 문 앞에 그려진다.
+### Added
+- `CORRIDOR_WORKER_CARRY` (기본 False): 켜면 사람이 직접 나르는 운반(`TRANSPORT_MODE = "worker"`)도 복도 칸을 씀 (걷기와 같은 방식).
+  `CORRIDOR_LANE_CAPACITY` 가 켜져 있어야 함. 복도 대기는 `corridor_jams` 에 `WORKER` 로 기록되고 이동시간 교차검증
+  (이동시간 = 거리 ÷ 속도 + 복도 대기)에도 반영
+- `AMR_PRECHECK_BATTERY` (기본 False): 켜면 AMR 이 운반을 맡기 전에 이 운반(빈 차 이동 + 적재 + 주행 + 하역)을 마칠 배터리가
+  모자라면 먼저 충전 (기본은 운반을 끝낸 뒤에만 판단). `AMR_BATTERY_ACTIVE_H` 가 켜져 있어야 함. 충전하는 동안 그 일은 기다림
+- Run 화면(C Workforce & transport): `AMR charger location`, `AMR charges before a trip it cannot finish`,
+  `Corridor cells also apply to workers carrying parts`
 
-### MES 콘솔 · 3D
-- Run 화면 (C Workforce & transport): `AMR charger location`, `AMR charges before a trip it cannot finish`, `Corridor cells also apply to workers carrying parts`.
-- 3D 충전 패드 위치 = 설정한 충전소 방 (`data.replay_states` 의 `charger` → 3D payload `charger`).
-- 3D AMR 은 복도 두 줄 통행처럼 주행 방향마다 한쪽 차선으로 다니고, 충전 중에는 패드 위에 선다 (그림만 바뀜).
-- AMR 의 3D 경로는 원래 복도 가운데 선을 따라 문 앞 사이를 오가므로 "경로를 복도 따라 그리기" 는 따로 바꿀 것이 없었음 (모델의 AMR 도 복도를 1차원으로만 이동).
+### Changed
+- 3D 충전 패드를 설정한 충전소 방(`AMR_CHARGER`, v0.9.0 부터 설정) 문 앞에 그림 (`data.replay_states` 의 `charger` → 3D payload)
+- 3D AMR 은 복도 두 줄 통행처럼 주행 방향마다 한쪽 차선으로 다니고, 충전 중에는 패드 위에 섬 (그림만 바뀜)
 
-### 테스트
-- `tests/test_v092_carry_precheck.py` 4개: 기본 꺼짐 · 검증, 작업자 운반의 복도 대기 (검사 통과), 사전 점검 충전, 충전소 방이 3D · Run 화면까지 전달.
+### Docs
+- README: 버전 v0.9.2
 
-### 알려진 한계
-- 복도에서 기다리는 모습은 3D 에 그리지 않음 (기본 설정에서는 대기가 거의 없고 몇 초뿐).
-- 사전 점검은 가장 가까운 AMR 을 고른 뒤 그 AMR 의 배터리가 모자라면 충전을 기다림 (다른 AMR 로 바꾸지 않음).
+### Tests
+- `tests/test_v092_carry_precheck.py` (4개): 기본 꺼짐 · 설정 검사, 작업자 운반의 복도 대기(교차검증 통과), 출발 전 충전,
+  충전소 방이 3D · Run 화면까지 전달. 전체 464개 + 느린 회귀 2개 통과
+
+### 모델 범위 밖 (그대로 둔 것)
+- 복도에서 기다리는 모습은 3D 에 그리지 않음 (기본 설정에서는 대기가 거의 없고 몇 초뿐)
+- 출발 전 점검은 가장 가까운 AMR 을 고른 뒤 그 AMR 의 배터리가 모자라면 충전을 기다림 (다른 AMR 로 바꾸지 않음)
+- AMR 의 3D 경로는 복도 가운데 선을 따라 문 앞 사이를 오감. 모델도 AMR 을 복도 1차원으로만 움직이므로 따로 바꾸지 않음
 
 ## v0.9.1 - 2026.12.19
 
-MES 콘솔(대시보드) 보기 좋게 다듬기 + 3D 에 AMR 충전 표시. **시뮬레이션 계산은 바꾸지 않았다** (결과 숫자 · 난수 그대로).
+MES 콘솔 다듬기 + 3D 에 AMR 충전 표시. 시뮬레이션 계산 · 결과 숫자 · 난수는 그대로 (새 모델 설정 1개는 기본 꺼짐).
 
-### MES 콘솔
-- **테마**: `.streamlit/config.toml` 추가 (라이트 테마 · 청록 포인트). 카드에 마우스를 올리면 살짝 뜨고, 경고 · 위험 타일은 왼쪽에 색 띠 (Going Gray 규칙은 그대로: 정상 = 회색).
-- **Status**: 맨 위에 큰 숫자 타일 4개 (납기 준수율 · 처리량 · 평균 리드타임 · 프린터 부하율).
-- **KPIs**: 차트 2개 추가 — 자원별 부하율 (50% · 70% 기준선, 넘으면 주황 · 빨강), 납기 준수율 vs 화면 목표선.
-- **발표 모드**: 메뉴 오른쪽 `Presentation` 스위치. 숫자를 크게, 도움말 · 내보내기 버튼 · 옵션 패널은 숨김.
-- **Events**: `AMR charging started (battery N%)` 항목 추가 (클릭하면 그 시각으로 이동).
-- `get_console` 캐시 표시(`_cache_rev`)를 넣어 예전 프레임이 남지 않게 함.
-- **Run**: `⚡ Charging demo` 버튼 — AMR 배터리 0.1 h 로 바로 실행 (기본 설정에서는 AMR 이 거의 일을 안 해 충전이 일어나지 않음). 실행 뒤 Status → Events 의 `AMR charging started` 줄을 누르면 그 시각으로 이동.
+### Added
+- `.streamlit/config.toml`: 라이트 테마 · 청록 포인트. 카드에 마우스를 올리면 살짝 뜨고, 경고 · 위험 타일은 왼쪽에 색 띠
+  (Going Gray 규칙은 그대로: 정상 = 회색)
+- Status 맨 위 큰 숫자 타일 4개 (납기 준수율 · 처리량 · 평균 리드타임 · 프린터 부하율)
+- KPIs 차트 2개: 자원별 부하율 (50% · 70% 기준선, 넘으면 주황 · 빨강), 납기 준수율 vs 화면 목표선
+- 발표 모드: 메뉴 오른쪽 `Presentation` 스위치. 숫자를 크게, 도움말 · 내보내기 버튼 · 옵션 패널은 숨김
+- Events 에 `AMR charging started (battery N%)` (누르면 그 시각으로)
+- Run 화면 `⚡ Charging demo` 버튼: AMR 배터리 0.1 h 로 바로 실행 (기본 설정에서는 AMR 일이 적어 충전이 거의 일어나지 않음)
+- 3D AMR 충전 표시: 충전 중이면 표시등이 파랗게 깜빡이고 바닥에 파란 빛, 이름표 `⚡ charging`, 범례 `AMR charging`,
+  Print Room 문 앞 복도에 충전 패드 (`⚡ AMR charger`). 충전 상태는 `data.replay_states` 의 `amrs[...]["charge"]`
+- `DUE_DATE_SLACK_PER_EXTRA_PART_H` (기본 None = 예전과 같음): 숫자이면 주문의 추가 부품 1개당 그 근무시간만큼 납기 여유를 늘림.
+  난수를 쓰지 않아 기본 결과 · 난수 순서는 그대로
 
-### 3D
-- 방마다 연한 바닥색 (`PALETTE_3D["roomTint"]`), 구역 이름이 방 이름 · 설비 이름표와 겹치면 숨김, 처음 시점(Home · Top)을 공장 쪽으로 당김.
-- **AMR 모양**: 끝이 둥근 낮은 몸체 + 롤러 윗면 + 앞 라이다 · 범퍼 + 뒤 표시등 기둥. 달리는 방향으로 회전, 짐을 싣고 갈 때만 윗면에 상자.
-- **AMR 충전 표시**: 충전 중이면 표시등이 파랗게 깜빡이고 바닥에 파란 빛, 이름표 `⚡ charging`, 범례에 `AMR charging`.
-  Print Room 문 앞 복도 바닥에 충전 패드 (`⚡ AMR charger`). 충전 위치를 다른 방으로 바꿔도 패드는 Print Room 에 그려짐.
-- 충전 상태는 `data.replay_states` 의 `amrs[...]["charge"]` (충전 전 배터리 비율) 로 전달.
+### Changed
+- 3D: 방마다 연한 바닥색(`PALETTE_3D["roomTint"]`), 구역 이름이 방 이름 · 설비 이름표와 겹치면 숨김, 처음 시점(Home · Top)을 공장 쪽으로
+- 3D AMR 모양: 끝이 둥근 낮은 몸체 + 롤러 윗면 + 앞 라이다 · 범퍼 + 뒤 표시등 기둥. 달리는 방향으로 회전, 짐을 실었을 때만 윗면에 상자
+- `get_console` 캐시 표시(`_cache_rev`)로 예전 프레임이 남지 않게 함
 
-### 모델 (기본 꺼짐)
-- `DUE_DATE_SLACK_PER_EXTRA_PART_H` (기본 None = 예전과 같음): 숫자이면 주문의 추가 부품 1개당 그 근무시간만큼 납기 여유를 늘린다. 난수를 쓰지 않아 기본 결과 · 난수 순서는 그대로.
-  설정 검증 + 테스트 2개 추가 (`tests/test_v090_amr_corridor_quantity.py`).
-
-### 민감도 실험 (`python -m src.experiments.transport`, 30회 x 100주) — 주문당 부품 1~4개, 납기 준수율
+### Results (`python -m src.experiments.transport`, 30회 × 100주, 주문당 부품 1–4개, 납기 준수율)
 | 설정 | Normal | High Demand |
 |---|---|---|
 | 납기 여유 그대로 (`qty_1_4`) | 46.7% | 27.1% |
 | 추가 부품당 +8 근무시간 (`qty_slack8`) | 57.1% | 34.0% |
 | +16 근무시간 (`qty_slack16`) | 65.2% | 40.6% |
 | +32 근무시간 (`qty_slack32`) | 75.7% | 51.1% |
-(기본 = 주문당 부품 1개: Normal 67.2%, High Demand 38.3%. CI ±3.4~6.8%p.) 납기가 수량과 무관하다는 가정이 납기 하락의 원인임을 확인. `outputs/transport.csv` 에 포함.
 
-### 알려진 한계
-- 복도에서 기다리는 모습은 3D 에 그리지 않음 (모델이 이동 한 번의 총 대기 시간만 기록함).
-- 충전 패드 위치는 Print Room 으로 고정.
+기본(주문당 부품 1개)은 Normal 67.2%, High Demand 38.3%. CI ±3.4–6.8%p. 납기가 수량과 무관하다는 가정이 납기 하락의 원인.
+
+### Docs
+- README 결과 절에 추가 부품당 납기 여유 결과
+
+### Tests
+- `tests/test_v090_amr_corridor_quantity.py` 에 2개 (부품당 납기 여유 설정 검사 · 효과)
+
+### 모델 범위 밖 (그대로 둔 것)
+- 복도에서 기다리는 모습은 3D 에 그리지 않음 (모델이 이동 한 번의 총 대기 시간만 기록)
+- 충전 패드 위치는 Print Room 고정 (v0.9.2 에서 설정한 충전소 방으로)
 
 ## v0.9.0 - 2026.12.18
 
-AMR 충전 · 복도 혼잡 · 주문 1건 = 부품 여러 개. 새 설정은 모두 **기본 꺼짐** — 기본값에서는 모델 · 난수 · 결과 숫자가 v0.8.5 와 같다
-(전체 테스트 · slow 회귀 통과). 값은 전부 ⚠️ 가정 (인터뷰 확인).
+AMR 충전 · 복도 혼잡 · 주문 1건 = 부품 여러 개. 새 설정은 모두 기본 꺼짐 (기본값에서는 모델 · 난수 · 결과 숫자가 v0.8.5 와 같음).
+값은 전부 ⚠️ 가정 (인터뷰 확인).
 
 ### Added
 - **AMR 충전** (`AMR_BATTERY_ACTIVE_H` 가 숫자일 때): AMR 이 움직인 시간(빈 차 이동 · 적재 · 주행 · 하역 · 복도 대기)만큼 배터리를 쓰고,
-  운반을 끝냈을 때 남은 비율이 `AMR_CHARGE_BELOW` 이하이면 충전소(`AMR_CHARGER` 문 앞)로 가서 `AMR_FULL_CHARGE_H` x (빈 비율) 동안 충전.
+  운반을 끝냈을 때 남은 비율이 `AMR_CHARGE_BELOW` 이하이면 충전소(`AMR_CHARGER` 문 앞)로 가서 `AMR_FULL_CHARGE_H` × (빈 비율) 동안 충전.
   충전하는 동안 그 AMR 은 호출에 응하지 않음. 이벤트 `AMR_CHARGE_START/END` (충전소까지 이동은 `AMR_MOVE`).
-  KPI `amr_charges_per_week` · `amr_charge_h_per_week`, 결과 `amr_charges`.
+  KPI `amr_charges_per_week` · `amr_charge_h_per_week`, 결과 `amr_charges`
 - **복도 혼잡** (`CORRIDOR_LANE_CAPACITY` 가 정수일 때): 복도를 `CORRIDOR_SEGMENT_M` 길이 칸으로 나누고, 한 방향 한 칸에 동시에 있을 수 있는 수
-  (사람 + AMR) 를 제한. 다음 칸을 먼저 잡은 뒤 지금 칸을 놓고, 앞 이동체를 추월하지 못함. 반대 방향은 서로 막지 않음(교착 없음).
+  (사람 + AMR)를 제한. 다음 칸을 먼저 잡은 뒤 지금 칸을 놓고, 앞 이동체를 추월하지 못함. 반대 방향은 서로 막지 않음(교착 없음).
   적용: AMR 의 빈 차 이동 · 운반 · 충전 이동, 사람의 빈손 걷기. 기다리는 동안도 사람 · AMR 은 묶여 있어 바쁜 시간에 포함.
-  KPI `corridor_jams_per_week` · `corridor_jam_h_per_week` · `corridor_jam_h_mean`, 결과 `corridor_jams`.
-- **주문 1건 = 부품 여러 개**: 수량 샘플링 · 주문 종료(모든 부품 합격/폐기) 는 이미 있었음(`ORDER_QUANTITY`). 새로 추가한 것은
-  `scenarios.with_order_quantity(cfg, quantity)` — 들어오는 부품 수(프린터 부하)를 그대로 두도록 λ 를 평균 수량으로 나눠 줌
-  (`order_source.mean_order_quantity`). 기본 ORDER_QUANTITY 는 ("const", 1) 그대로.
+  KPI `corridor_jams_per_week` · `corridor_jam_h_per_week` · `corridor_jam_h_mean`, 결과 `corridor_jams`
+- **주문 1건 = 부품 여러 개**: `scenarios.with_order_quantity(cfg, quantity)` — 들어오는 부품 수(프린터 부하)를 그대로 두도록 λ 를
+  평균 수량으로 나눔 (`order_source.mean_order_quantity`). 수량 샘플링 · 주문 종료(모든 부품 합격/폐기)는 원래 있었음(`ORDER_QUANTITY`),
+  기본 `("const", 1)` 그대로
+- MES 콘솔 Run 화면: `Parts per order` · AMR 배터리 · 충전 기준 · 충전 시간 · 복도 용량 (모두 기본 꺼짐). Equipment 화면 AMR 칸 밑에
+  충전 · 복도 대기 요약 (켠 경우만). 결과 내보내기 KPIs 시트에는 새 KPI 가 자동으로 들어감
+- 민감도 실험 `python -m src.experiments.transport` (`outputs/transport.csv`): AMR 대수 · 속도 · 충전 · 복도 혼잡 · 주문당 부품 수를 바꿔 30회 × 100주 비교
 
 ### Changed
-- `_amr_carry`: `with` 자원 요청을 직접 요청 · 반납으로 바꿈 (충전 중에도 AMR 자리를 잡고 있으려고). 기본 동작은 같음.
-- 이동시간 교차검증: 복도에서 기다린 시간은 이동시간에서 따로 보고 뺌.
+- `_amr_carry`: `with` 자원 요청을 직접 요청 · 반납으로 바꿈 (충전 중에도 AMR 자리를 잡고 있으려고). 기본 동작은 같음
+- 이동시간 교차검증: 복도에서 기다린 시간은 이동시간에서 따로 보고 뺌
 
-- **MES 콘솔**: Run 화면에 `Parts per order` · AMR 배터리 · 충전 기준 · 충전 시간 · 복도 용량 설정 추가 (모두 기본 꺼짐 = 예전 값),
-  Equipment 화면 AMR 칸 밑에 충전 · 복도 대기 요약 (켠 경우만). 결과 내보내기(KPIs 시트)에는 새 KPI 가 자동으로 들어감.
-- **민감도 실험** `python -m src.experiments.transport` (`outputs/transport.csv`): AMR 대수 · 속도 · 충전 · 복도 혼잡 · 주문당 부품 수를 바꿔 30회 x 100주 비교.
-
-### 실험 결과 (Normal / High Demand, 30회 x 100주, 설정끼리 같은 시드)
+### Results (Normal / High Demand, 30회 × 100주, 설정끼리 같은 시드)
 | 설정 | 납기 Normal | 납기 High | AMR 호출 대기 |
 |---|---|---|---|
 | 기본 (README 와 같음) | 67.2% | 38.3% | 0.000 h |
 | AMR 1대 · 0.5 m/s · 배터리 2h/완충 6h · 복도 1명 (전부 한꺼번에) | 67.1% | 39.0% | 0.053 h |
-| 주문당 부품 1~4개 (부품 수 그대로) | 46.7% | 27.1% | – |
-- 운반 설정 변화는 납기 ±1%p 안 (95% CI ±3%p 이상) -> 결론 (병목 = 프린터) 그대로. 복도 대기는 가장 심한 설정에서도 주 0.02 h 이하.
-- 주문당 부품이 늘면 납기가 크게 떨어짐: 주문은 마지막 부품까지 끝나야 하고 납기 여유는 수량과 무관하게 같음 ⚠️ (인터뷰: 큰 주문의 납기).
+| 주문당 부품 1–4개 (부품 수 그대로) | 46.7% | 27.1% | – |
 
-### 알려진 한계
-- 복도 혼잡은 `TRANSPORT_MODE="worker"` 에서 사람이 짐 들고 복도를 지나는 이동에는 적용 안 함 (작업 시간 안에 묶여 있음). 문 앞에 서 있는 사람 · AMR 은 칸을 막지 않음.
-- 기본 배치 · 물량에서는 복도 혼잡이 거의 없음 (칸 용량 1 · 2.5 m 에서도 주 0.1건 정도). 인원 · AMR 을 늘리거나 AMR 속도를 낮춘 경우에만 의미 있게 나옴.
+- 운반 설정 변화는 납기 ±1%p 안 (95% CI ±3%p 이상) → 결론(병목 = 프린터) 그대로. 복도 대기는 가장 심한 설정에서도 주 0.02 h 이하
+- 주문당 부품이 늘면 납기가 크게 떨어짐: 주문은 마지막 부품까지 끝나야 하고 납기 여유는 수량과 무관하게 같음 ⚠️ (인터뷰: 큰 주문의 납기)
+
+### Docs
+- README 결과 절에 운반 · 복도 · 주문 수량, 폴더 표에 `transport`. 검증 문서 남은 한계 2번
 
 ### Tests
-- `tests/test_v090_amr_corridor_quantity.py` (13개 + 실험 스크립트 1개): 기본 꺼짐 · 설정 검사 · 충전 규칙(기준 이하일 때만, 충전 시간 비례, 충전 중 운반 없음) ·
-  복도(같은 방향은 한 칸 뒤에서 따라감 · 반대 방향은 안 막음 · 혼자일 때 합이 거리와 같음 · 불변식 · 교차검증 통과) · 수량 λ 보정 · 여러 부품 주문 흐름
+- `tests/test_v090_amr_corridor_quantity.py` (13개 + 실험 스크립트 1개): 기본 꺼짐 · 설정 검사 · 충전 규칙(기준 이하일 때만, 충전 시간 비례,
+  충전 중 운반 없음) · 복도(같은 방향은 한 칸 뒤에서 따라감 · 반대 방향은 안 막음 · 혼자일 때 합이 거리와 같음 · 불변식 · 교차검증 통과) ·
+  수량 λ 보정 · 여러 부품 주문 흐름
+
+### 모델 범위 밖 (그대로 둔 것)
+- 복도 혼잡은 `TRANSPORT_MODE="worker"` 에서 사람이 짐 들고 복도를 지나는 이동에는 적용 안 함 (v0.9.2 에서 옵션으로). 문 앞에 서 있는 사람 · AMR 은 칸을 막지 않음
+- 기본 배치 · 물량에서는 복도 혼잡이 거의 없음 (칸 용량 1 · 2.5 m 에서도 주 0.1건 정도). 인원 · AMR 을 늘리거나 AMR 속도를 낮춘 경우에만 의미 있게 나옴
 
 ## v0.8.5 - 2026.12.17
 

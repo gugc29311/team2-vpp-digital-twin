@@ -48,6 +48,8 @@ DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "
             "AMR_BATTERY_ACTIVE_H": None, "AMR_CHARGE_BELOW": 0.2, "AMR_FULL_CHARGE_H": 2.0, "AMR_CHARGER": "Print Room",
             # [v0.9.0] 없으면 예전 동작: 복도 혼잡 없음
             "CORRIDOR_LANE_CAPACITY": None, "CORRIDOR_SEGMENT_M": 2.5,
+            "CORRIDOR_WORKER_CARRY": False,                        # [v0.9.2] True = 사람이 직접 나르는 운반(worker 모드)도 복도 칸을 씀
+            "AMR_PRECHECK_BATTERY": False,                         # [v0.9.2] True = 운반 맡기 전에 배터리가 모자라면 먼저 충전
             "DUE_DATE_SLACK_PER_EXTRA_PART_H": None}                                          # [v0.9.1] None = 납기 여유가 수량과 무관 (예전)                      # [v0.7.4] None = 세척액 사용량(L) 계산 안 함
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
 _STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
@@ -238,6 +240,13 @@ class SimConfig:
                 raise ValueError("CORRIDOR_SEGMENT_M 는 양수 [m]")
             if v["MOVE_TIME_MODE"] != "distance":
                 raise ValueError("CORRIDOR_LANE_CAPACITY 는 MOVE_TIME_MODE='distance' 와 함께 써야 함 (칸마다 거리 ÷ 속도)")
+        for k in ("CORRIDOR_WORKER_CARRY", "AMR_PRECHECK_BATTERY"):     # [v0.9.2]
+            if not isinstance(v[k], bool):
+                raise ValueError(f"{k} 는 True/False")
+        if v["CORRIDOR_WORKER_CARRY"] and v["CORRIDOR_LANE_CAPACITY"] is None:
+            raise ValueError("CORRIDOR_WORKER_CARRY 는 CORRIDOR_LANE_CAPACITY 를 켠 경우에만 쓸 수 있음")
+        if v["AMR_PRECHECK_BATTERY"] and v["AMR_BATTERY_ACTIVE_H"] is None:
+            raise ValueError("AMR_PRECHECK_BATTERY 는 AMR_BATTERY_ACTIVE_H 를 켠 경우에만 쓸 수 있음")
         if v["USE_WORK_CALENDAR"]:
             for s, e in v["WORK_WINDOWS"]:
                 if not 0 <= s < e <= 24:

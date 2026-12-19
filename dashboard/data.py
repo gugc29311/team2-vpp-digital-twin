@@ -423,6 +423,7 @@ def replay_states(res, times):
             "machines": {u: {"state": s, "room": loc.get(_unit_process(u)[0], "Corridor")}
                          for u, s in st["machines"].items()},
             "workers": workers, "amrs": amrs, "queues": st["queues"], "rooms": rooms, "virtual": virtual,
+            "charger": getattr(res.cfg, "AMR_CHARGER", "Print Room"),            # [v0.9.2] 충전소 방 (3D 충전 패드 위치)
             "jobs": {u: j for u, j in ((u, _job_at(g, t)) for u, g in jobs.items()) if j},   # 설비 -> 지금 작업
             # [v0.8.3] 앞 프레임 ~ 이 프레임 사이에 시작하고 끝난 작업 수 (세척 · UV 로드는 ~10분이라 30–60분 간격 프레임에
             #   상태로 안 잡힘 — 이름표에 'N done since last frame' 으로 보여 줌)

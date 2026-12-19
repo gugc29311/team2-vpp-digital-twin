@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.9.1** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.9.2** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 

@@ -109,9 +109,16 @@ RUN_SECTIONS = (
              step=0.05, help="Only used when the battery model is on"),
         dict(key="AMR_FULL_CHARGE_H", label="AMR full charge time (h, empty → full)", kind="float", min=0.1, max=48.0,
              step=0.5, help="Only used when the battery model is on. Partial charges take proportionally less"),
+        dict(key="AMR_CHARGER", label="AMR charger location (room door)", kind="select",
+             options=tuple(SimConfig.from_parameters().ROOM_DOOR_X_M),
+             help="Only used when the battery model is on. The 3D view draws the charging pad in front of this door"),
+        dict(key="AMR_PRECHECK_BATTERY", label="AMR charges before a trip it cannot finish", kind="bool",
+             help="Needs the battery model. Off = AMR decides only after finishing a trip"),
         dict(key="CORRIDOR_LANE_CAPACITY", label="Corridor: movers per 2.5 m cell per direction", kind="opt_int", min=1,
              start=1, help="Unticked = no corridor congestion. Workers walking empty-handed and AMRs share the cells; "
                            "a mover cannot overtake the one ahead"),
+        dict(key="CORRIDOR_WORKER_CARRY", label="Corridor cells also apply to workers carrying parts", kind="bool",
+             help="Needs corridor congestion on. Only matters when transport is by worker"),
         dict(key="WALK_SPEED_M_S", label="Walking speed (m/s)", kind="float", min=0.1, max=3.0, step=0.1),
     )),
     ("C Failures", "Breakdowns and preventive maintenance", (

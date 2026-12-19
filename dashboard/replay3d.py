@@ -339,6 +339,7 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
         "equip": equipment_payload(layout, units),
         "workers": workers,
         "amrs": amr_ids,
+        "charger": states[0].get("charger", "Print Room"),
         "dayTicks": day_ticks,
         "frames": frames,
     }

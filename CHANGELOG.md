@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.9.2 - 2026.12.19
+
+v0.9.0 · v0.9.1 의 "남은 한계" 중 풀 수 있는 것을 정리. 새 설정은 **모두 기본 꺼짐** (기본 결과 · 난수 순서는 v0.9.1 과 같음. `pytest` 464개 + 느린 회귀 2개 통과).
+
+### 모델 (기본 꺼짐)
+- `CORRIDOR_WORKER_CARRY` (기본 False): 켜면 사람이 직접 나르는 운반 (`TRANSPORT_MODE = "worker"`) 도 복도 칸을 쓴다 (걷기와 같은 방식). `CORRIDOR_LANE_CAPACITY` 가 켜져 있어야 함. 복도 대기는 `corridor_jams` 에 `WORKER` 로 기록되고 교차검증(이동시간 = 거리 ÷ 속도 + 복도 대기)에도 반영.
+- `AMR_PRECHECK_BATTERY` (기본 False): 켜면 AMR 이 운반을 맡기 전에 이 운반 (빈 차 이동 + 적재 + 주행 + 하역) 을 마칠 배터리가 모자라면 먼저 충전한다 (기본은 운반을 끝낸 뒤에만 판단). `AMR_BATTERY_ACTIVE_H` 가 켜져 있어야 함. 충전하는 동안 그 일은 기다린다.
+- `AMR_CHARGER` (충전소 방) 는 v0.9.0 부터 설정이었음. 이번에 Run 화면에서 고를 수 있고 3D 충전 패드가 그 방 문 앞에 그려진다.
+
+### MES 콘솔 · 3D
+- Run 화면 (C Workforce & transport): `AMR charger location`, `AMR charges before a trip it cannot finish`, `Corridor cells also apply to workers carrying parts`.
+- 3D 충전 패드 위치 = 설정한 충전소 방 (`data.replay_states` 의 `charger` → 3D payload `charger`).
+- 3D AMR 은 복도 두 줄 통행처럼 주행 방향마다 한쪽 차선으로 다니고, 충전 중에는 패드 위에 선다 (그림만 바뀜).
+- AMR 의 3D 경로는 원래 복도 가운데 선을 따라 문 앞 사이를 오가므로 "경로를 복도 따라 그리기" 는 따로 바꿀 것이 없었음 (모델의 AMR 도 복도를 1차원으로만 이동).
+
+### 테스트
+- `tests/test_v092_carry_precheck.py` 4개: 기본 꺼짐 · 검증, 작업자 운반의 복도 대기 (검사 통과), 사전 점검 충전, 충전소 방이 3D · Run 화면까지 전달.
+
+### 알려진 한계
+- 복도에서 기다리는 모습은 3D 에 그리지 않음 (기본 설정에서는 대기가 거의 없고 몇 초뿐).
+- 사전 점검은 가장 가까운 AMR 을 고른 뒤 그 AMR 의 배터리가 모자라면 충전을 기다림 (다른 AMR 로 바꾸지 않음).
+
 ## v0.9.1 - 2026.12.19
 
 MES 콘솔(대시보드) 보기 좋게 다듬기 + 3D 에 AMR 충전 표시. **시뮬레이션 계산은 바꾸지 않았다** (결과 숫자 · 난수 그대로).

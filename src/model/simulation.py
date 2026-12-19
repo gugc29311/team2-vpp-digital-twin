@@ -45,6 +45,7 @@ from src.analysis.event_schema import (TRANSPORT_ROUTES, VIRTUAL_LOCATION, order
 from src.entities.batch import Batch
 from src.entities.order import make_parts
 from src.model.config import SimConfig
+from src.utils.random_utils import mean
 from src.model.order_source import (check_orders_for_config, estimate_build_time, load_orders, random_order, scan_hours,
                                      sample_part_geometry, size_factor)
 from src.resources.resources import FactoryResources, worker_home, worker_speed
@@ -301,7 +302,8 @@ class VPPSimulation:
         t_got = self.env.now
         try:
             for i, (task, hours) in enumerate(tasks):
-                if callable(hours):                               # 사람 속도에 따라 달라지는 이동 (운반)
+                carry = callable(hours)                           # 사람 속도에 따라 달라지는 이동 (운반)
+                if carry:
                     hours = hours(who)
                 a, b = self._task_locs(task, process)
                 walked = yield from self._walk_to(who, slot_role, a, t_req if wait_rec[2] is None else None)
@@ -319,7 +321,16 @@ class VPPSimulation:
                           f"wait={wait:.2f}h" if wait > 1e-9 else "", ref, process)
                 if i == 0 and on_start is not None:
                     on_start()
-                yield from self.cal.delay(self.env, hours)
+                rp = route_parts(task)
+                if (carry and self.corridor is not None and self.cfg.CORRIDOR_WORKER_CARRY and rp
+                        and rp[0] not in ("HANDOFF_", "RECEIVE_") and a != b):
+                    # [v0.9.2] 사람이 직접 나르는 운반도 복도 칸마다 자리를 얻어야 지나감 (걷기와 같은 방식)
+                    jam, jam_work = yield from self._travel(a, b, self._speed(who, self.cfg.CARRY_SPEED_M_S),
+                                                            lambda h: self.cal.delay(self.env, h))
+                    self._note_jam("WORKER", who, start, jam, jam_work)
+                    hours += jam_work
+                else:
+                    yield from self.cal.delay(self.env, hours)
                 self._log(self.env.now, entity_type, entity_id, f"{task}_END", who, "", ref, process)
                 # 점유는 그 사람 역할 자리로 기록 (지원자는 자기 역할 자리를 비우고 왔으므로 자기 역할 가동률에 포함)
                 self.log.add_busy(slot_role, start, self.env.now, hours)
@@ -601,6 +612,12 @@ class VPPSimulation:
         free.remove(amr)
         recharge = False
         try:
+            if self.amr_battery is not None and c.AMR_PRECHECK_BATTERY:
+                # [v0.9.2] 이 운반(빈 차 이동 + 적재 + 주행 + 하역)을 마칠 배터리가 모자라면 맡기 전에 먼저 충전
+                need = ((self._dist(self.amr_loc[amr], src) + self._dist(src, dst)) / c.AMR_SPEED_M_S / 3600.0
+                        + 2 * mean(c.AMR_TRANSFER_TIME))
+                if self.amr_battery[amr] < need - 1e-12:
+                    yield from self._amr_charge_now(amr)
             start = rec[1] = env.now
             if self.amr_loc[amr] != src:
                 self._log(start, "AMR", amr, "AMR_MOVE_START", amr, f"{self.amr_loc[amr]}->{src}")
@@ -643,34 +660,38 @@ class VPPSimulation:
         return self.amr_battery[amr] <= self.cfg.AMR_CHARGE_BELOW * cap + 1e-12
 
     def _amr_recharge(self, amr, req):
-        """충전소(AMR_CHARGER 문 앞)로 빈 차 이동 -> 빈 만큼 비례해서 완충. 끝나면 AMR 을 풀에 돌려줌."""
-        c, env = self.cfg, self.env
-        cap = float(c.AMR_BATTERY_ACTIVE_H)
+        """운반을 마친 뒤 충전: 충전소로 가서 충전한 다음 AMR 을 풀에 돌려줌."""
         try:
-            dst = c.AMR_CHARGER + DOOR
-            if self.amr_loc[amr] != dst:
-                s = env.now
-                self._log(s, "AMR", amr, "AMR_MOVE_START", amr, f"{self.amr_loc[amr]}->{dst}")
-                hours = self._hours(self._dist(self.amr_loc[amr], dst), c.AMR_SPEED_M_S)
-                if self.corridor is None:
-                    yield env.timeout(hours)
-                else:
-                    jam, jw = yield from self._travel(self.amr_loc[amr], dst, c.AMR_SPEED_M_S, self._clock_delay)
-                    self._note_jam("AMR", amr, s, jam, jw)
-                self._log(env.now, "AMR", amr, "AMR_MOVE_END", amr, "")
-                self.amr_loc[amr] = dst
-                self.log.add_busy("amrs", s, env.now, self.cal.work_hours(s, env.now))
-                self.amr_battery[amr] = max(0.0, self.amr_battery[amr] - hours)
-            level = self.amr_battery[amr] / cap
-            t0 = env.now
-            self._log(t0, "AMR", amr, "AMR_CHARGE_START", amr, f"battery={level:.4f}")
-            yield env.timeout((1.0 - level) * float(c.AMR_FULL_CHARGE_H))
-            self._log(env.now, "AMR", amr, "AMR_CHARGE_END", amr, "")
-            self.amr_battery[amr] = cap
-            self.amr_charges.append((amr, t0, env.now, level))
+            yield from self._amr_charge_now(amr)
         finally:
             self.res.amr_free.append(amr)
             self.res.amrs.release(req)
+
+    def _amr_charge_now(self, amr):
+        """충전소(AMR_CHARGER 문 앞)로 빈 차 이동 -> 빈 만큼 비례해서 완충."""
+        c, env = self.cfg, self.env
+        cap = float(c.AMR_BATTERY_ACTIVE_H)
+        dst = c.AMR_CHARGER + DOOR
+        if self.amr_loc[amr] != dst:
+            s = env.now
+            self._log(s, "AMR", amr, "AMR_MOVE_START", amr, f"{self.amr_loc[amr]}->{dst}")
+            hours = self._hours(self._dist(self.amr_loc[amr], dst), c.AMR_SPEED_M_S)
+            if self.corridor is None:
+                yield env.timeout(hours)
+            else:
+                jam, jw = yield from self._travel(self.amr_loc[amr], dst, c.AMR_SPEED_M_S, self._clock_delay)
+                self._note_jam("AMR", amr, s, jam, jw)
+            self._log(env.now, "AMR", amr, "AMR_MOVE_END", amr, "")
+            self.amr_loc[amr] = dst
+            self.log.add_busy("amrs", s, env.now, self.cal.work_hours(s, env.now))
+            self.amr_battery[amr] = max(0.0, self.amr_battery[amr] - hours)
+        level = self.amr_battery[amr] / cap
+        t0 = env.now
+        self._log(t0, "AMR", amr, "AMR_CHARGE_START", amr, f"battery={level:.4f}")
+        yield env.timeout((1.0 - level) * float(c.AMR_FULL_CHARGE_H))
+        self._log(env.now, "AMR", amr, "AMR_CHARGE_END", amr, "")
+        self.amr_battery[amr] = cap
+        self.amr_charges.append((amr, t0, env.now, level))
 
     def _get_unit(self, pool_name, for_id="", prefer=None):
         """

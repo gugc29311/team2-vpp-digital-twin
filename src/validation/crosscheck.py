@@ -171,7 +171,7 @@ def _move_rows(res, t0):
             exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600 + shelf_m, tol_s + 3 * shelf_sd
         else:                                                    # 사람이 직접 운반 (worker 모드)
             exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600, tol_s
-        if task == "WALK":
+        if not task.startswith(("HANDOFF_", "RECEIVE_")):
             exp += jam_w.get((w, s), 0.0)                            # 복도에서 기다린 시간은 이동시간에서 따로 봄
         n += 1
         bad += abs(cal.work_hours(s, e) - exp) > tol

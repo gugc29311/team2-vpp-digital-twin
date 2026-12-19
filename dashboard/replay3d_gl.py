@@ -1139,9 +1139,9 @@ const AMRS = (D.amrs || []).map((id, j) => {
   const L = label('p', id, 0, 0, 0);
   return { g, body, lamp, load, halo, haloMat, L };
 });
-// [v0.9.1] charging pad on the corridor floor in front of the Print Room door (where AMRs charge): blue pad + label
+// [v0.9.1] charging pad on the corridor floor in front of the charger room's door (AMR_CHARGER, default Print Room) (where AMRs charge): blue pad + label
 (() => {
-  const ri = D.rooms.findIndex(r => r.key === 'Print Room'), gx = GEO && GEO[ri] && GEO[ri].doorX;
+  const ri = D.rooms.findIndex(r => r.key === (D.charger || 'Print Room')), gx = GEO && GEO[ri] && GEO[ri].doorX;
   if (!AMRS.length || ri < 0 || gx == null) return;
   const pad = mesh(BOX, mat('#BFD3F5'), false); pad.scale.set(Math.max(1.3, 0.75 * AMRS.length + 0.5), 0.012, 0.66);
   pad.position.set(gx, 0.02, CORRIDOR_Z0 + 0.24); pad.receiveShadow = true; world.add(pad);
@@ -1214,9 +1214,14 @@ function update(ts) {
   AMRS.forEach((m, j) => {
     const A = (fa.a || [])[j], B = (fb.a || [])[j];
     if (!A) { m.g.visible = false; m.L.show = false; return; }
-    const [x, z] = moverPos(A, B, a);
-    m.g.visible = true; m.L.show = true; m.g.position.set(x, 0, z);
+    const [x, z0] = moverPos(A, B, a);
     const busy = A[2] === 1, chg = A[6] === 1;
+    // [v0.9.2] two-lane corridor: AMRs keep to one side per driving direction (the model has one lane per direction); charging AMRs sit on the pad
+    const dx0 = x - (m.px === undefined ? x : m.px);
+    if (chg) m.laneT = 0.24; else if (Math.abs(dx0) > 1e-4) m.laneT = dx0 > 0 ? -0.12 : 0.12; else if (!busy) m.laneT = 0;
+    m.lane = (m.lane || 0) + ((m.laneT || 0) - (m.lane || 0)) * 0.12;
+    const z = z0 + m.lane;
+    m.g.visible = true; m.L.show = true; m.g.position.set(x, 0, z);
     m.body.color.set(busy ? WORKER_BUSY : C.idle);
     m.lamp.material.color.set(chg ? '#3B6FD8' : (busy ? '#E9ECEF' : '#9AA1AA'));
     m.load.visible = busy && /^transport/i.test(A[4] || '');                                   // loaded trip only

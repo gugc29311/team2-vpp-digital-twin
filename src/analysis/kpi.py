@@ -376,6 +376,17 @@ def kpis(res):
     k["amr_wait_h_mean"] = float(np.mean(aq)) if aq else nan
     trips = [x for x in getattr(res, "amr_trips", []) if x[3] >= t0]
     k["amr_trips_per_week"] = len(trips) / weeks if weeks and trips else (0.0 if weeks else nan)
+    # [v0.9.0] AMR 충전 (AMR_BATTERY_ACTIVE_H 를 켠 경우만 값이 있음: 충전 횟수 · 충전 시간 [h/주] · 호출 때 모든 AMR 이 충전 중이라 기다린 비율은 amr_wait 에 포함)
+    if cfg.AMR_BATTERY_ACTIVE_H is not None:
+        ch = [x for x in getattr(res, "amr_charges", []) if x[2] >= t0]
+        k["amr_charges_per_week"] = len(ch) / weeks if weeks else nan
+        k["amr_charge_h_per_week"] = sum(x[2] - x[1] for x in ch) / weeks if weeks else nan
+    # [v0.9.0] 복도 혼잡 (CORRIDOR_LANE_CAPACITY 를 켠 경우만): 복도에서 기다린 이동 횟수 · 시간 [h/주] · 기다린 이동의 평균 대기 [h]
+    if cfg.CORRIDOR_LANE_CAPACITY is not None:
+        jams = [x for x in getattr(res, "corridor_jams", []) if x[2] >= t0]
+        k["corridor_jams_per_week"] = len(jams) / weeks if weeks else nan
+        k["corridor_jam_h_per_week"] = sum(x[3] for x in jams) / weeks if weeks else nan
+        k["corridor_jam_h_mean"] = float(np.mean([x[3] for x in jams])) if jams else 0.0
 
     # 주문 단계별 시간 (달력 h): 생산 시작 전 대기 vs 생산 시작 후 납품까지
     st = order_stage_table(res)

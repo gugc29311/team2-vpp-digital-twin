@@ -78,6 +78,8 @@ class SimulationResult:
     worker_home: dict = field(default_factory=dict)     # 작업자 -> 시작 위치 (Replay 용)
     buffer_wait: list = field(default_factory=list)     # [버퍼 "wash"/"uv", 자리 대기 시작, 확보(None=대기 중)]
     help_log: list = field(default_factory=list)        # (지원자, 지원한 역할, 시작, 끝) 다기능 작업자 지원 구간
+    amr_charges: list = field(default_factory=list)     # [v0.9.0] (AMR, 충전 시작, 끝, 충전 전 배터리 비율)
+    corridor_jams: list = field(default_factory=list)   # [v0.9.0] (AMR/WORKER, 이동 주체, 이동 시작, 복도에서 기다린 달력 h, 그중 근무시간 h)
 
 
 class VPPSimulation:
@@ -122,6 +124,13 @@ class VPPSimulation:
         self.amr_loc = {a: cfg.AMR_HOME + DOOR for a in self.res.amr_ids}
         self.amr_trips = []
         self.amr_queue = []
+        # [v0.9.0] AMR 충전: 남은 배터리 [h of 활동시간] (None = 배터리 모델링 안 함) · 충전 기록 (AMR, 시작, 끝, 충전 전 배터리 비율)
+        self.amr_battery = ({a: float(cfg.AMR_BATTERY_ACTIVE_H) for a in self.res.amr_ids}
+                            if cfg.AMR_BATTERY_ACTIVE_H is not None else None)
+        self.amr_charges = []
+        # [v0.9.0] 복도 혼잡: 칸 (방향, 번호) -> 용량 CORRIDOR_LANE_CAPACITY 자원 (처음 쓸 때 만듦) · 기다린 기록
+        self.corridor = {} if cfg.CORRIDOR_LANE_CAPACITY is not None else None
+        self.corridor_jams = []
         # 큐·버퍼 상한 (None = 없음). 프린터 용량 측정(printer_only)에서는 후공정이 없으므로 쓰지 않음
         on = not printer_only
         S = cfg.SPARE_BUILD_PLATFORMS
@@ -160,7 +169,8 @@ class VPPSimulation:
         return SimulationResult(cfg, self.orders, self.batches, self.log, env.now, self.cal, caps,
                                 self.res.all_units, self.resin_log, self.printed_parts, self.load_queue,
                                 self.res.workers, self.machine_phases, self.worker_queue, self.unit_jobs,
-                                self.amr_trips, self.amr_queue, self.worker_home, self.buffer_wait, self.help_log)
+                                self.amr_trips, self.amr_queue, self.worker_home, self.buffer_wait, self.help_log,
+                                self.amr_charges, self.corridor_jams)
 
     # =====================================================
     # 공통 도구
@@ -453,6 +463,75 @@ class VPPSimulation:
             return None
         return lambda w: self._dist(self.worker_loc[w], dest)
 
+    def _corridor_legs(self, a, b):
+        """
+        위치 a -> b 이동을 (앞 방 깊이 m, 복도 칸 목록 [(방향, 칸 번호, 길이 m)] (가는 순서), 뒤 방 깊이 m) 로 나눔.
+        합 = _dist(a, b). 칸 k = 복도 [k·L, (k+1)·L) m. 같은 방이면 복도를 지나지 않음.
+        """
+        if a == b:
+            return 0.0, [], 0.0
+        ra, rb = a.split(":")[0], b.split(":")[0]
+        depth = self.cfg.ROOM_DEPTH_M
+        if ra == rb:
+            return depth, [], 0.0
+        X, L = self.cfg.ROOM_DOOR_X_M, float(self.cfg.CORRIDOR_SEGMENT_M)
+        xa, xb = X[ra], X[rb]
+        lo, hi = min(xa, xb), max(xa, xb)
+        legs = []
+        for k in range(int(math.floor(lo / L)), int(math.ceil(hi / L))):
+            ov = min(hi, (k + 1) * L) - max(lo, k * L)
+            if ov > 1e-12:
+                legs.append((1 if xb > xa else -1, k, ov))
+        if xb < xa:
+            legs.reverse()
+        return (0.0 if a.endswith(DOOR) else depth), legs, (0.0 if b.endswith(DOOR) else depth)
+
+    def _lane(self, direction, k):
+        key = (direction, k)
+        r = self.corridor.get(key)
+        if r is None:
+            r = self.corridor[key] = simpy.Resource(self.env, capacity=int(self.cfg.CORRIDOR_LANE_CAPACITY))
+        return r
+
+    def _travel(self, a, b, speed, delay):
+        """
+        복도 혼잡을 반영한 이동 a -> b (CORRIDOR_LANE_CAPACITY 가 있을 때만 호출). 다음 칸을 먼저 잡은 뒤 지금 칸을 놓음.
+        delay(hours) = 시간 보내는 방법 (AMR = 달력시간, 사람 = 근무시간). 반환: (기다린 달력 h, 그중 근무시간 h).
+        """
+        env, c = self.env, self.cfg
+        pre, legs, post = self._corridor_legs(a, b)
+        if pre > 0:
+            yield from delay(self._hours(pre, speed))
+        held, jam, jam_work = None, 0.0, 0.0
+        try:
+            for d, k, length in legs:
+                lane = self._lane(d, k)
+                t_req = env.now
+                req = lane.request()
+                yield req
+                if env.now - t_req > 1e-12:
+                    jam += env.now - t_req
+                    jam_work += self.cal.work_hours(t_req, env.now)
+                if held is not None:
+                    held[0].release(held[1])
+                held = (lane, req)
+                yield from delay(self._hours(length, speed))
+        finally:
+            if held is not None:
+                held[0].release(held[1])
+        if post > 0:
+            yield from delay(self._hours(post, speed))
+        return jam, jam_work
+
+    def _clock_delay(self, hours):
+        """AMR: 달력시간 그대로."""
+        if hours > 0:
+            yield self.env.timeout(hours)
+
+    def _note_jam(self, kind, who, start, jam, jam_work):
+        if jam > 1e-12:
+            self.corridor_jams.append((kind, who, round(start, 6), jam, jam_work))   # 이벤트 로그와 같은 6자리 (교차검증이 시각으로 찾음)
+
     def _walk_to(self, who, res_name, dest, t_req=None):
         """작업자 who 가 dest 에 없으면 빈손으로 걸어감 (WALK, 근무시간 소비). 반환: 걷기 시작 시각 (안 걸으면 None)."""
         here = self.worker_loc.get(who)
@@ -463,7 +542,13 @@ class VPPSimulation:
         hours = self._hours(self._dist(here, dest), self._speed(who, self.cfg.WALK_SPEED_M_S))
         wait = start - t_req if t_req is not None else 0.0
         self._log(start, "WORKER", who, "WALK_START", who, f"{here}->{dest}" + (f" wait={wait:.2f}h" if wait > 1e-9 else ""))
-        yield from self.cal.delay(self.env, hours)
+        if self.corridor is None:
+            yield from self.cal.delay(self.env, hours)
+        else:                                                    # [v0.9.0] 복도 칸마다 자리를 얻어야 지나감
+            jam, jam_work = yield from self._travel(here, dest, self._speed(who, self.cfg.WALK_SPEED_M_S),
+                                                    lambda h: self.cal.delay(self.env, h))
+            self._note_jam("WORKER", who, start, jam, jam_work)
+            hours += jam_work                                    # 복도에서 기다리는 동안도 그 사람은 묶여 있음 (바쁜 시간 · 근무시간 기록에 포함)
         self._log(self.env.now, "WORKER", who, "WALK_END", who, "")
         self.log.add_busy(res_name, start, self.env.now, hours)
         self.log.add_person_busy(who, res_name, start, self.env.now, hours)
@@ -509,29 +594,83 @@ class VPPSimulation:
         src, dst = o + DOOR, d + DOOR
         rec = [env.now, None]
         self.amr_queue.append(rec)
-        with self.res.amrs.request() as req:
-            yield req
-            free = self.res.amr_free
-            amr = min(free, key=lambda a: (self._dist(self.amr_loc[a], src), self.res.amr_ids.index(a)))
-            free.remove(amr)
-            try:
-                start = rec[1] = env.now
-                if self.amr_loc[amr] != src:
-                    self._log(start, "AMR", amr, "AMR_MOVE_START", amr, f"{self.amr_loc[amr]}->{src}")
+        req = self.res.amrs.request()
+        yield req
+        free = self.res.amr_free
+        amr = min(free, key=lambda a: (self._dist(self.amr_loc[a], src), self.res.amr_ids.index(a)))
+        free.remove(amr)
+        recharge = False
+        try:
+            start = rec[1] = env.now
+            if self.amr_loc[amr] != src:
+                self._log(start, "AMR", amr, "AMR_MOVE_START", amr, f"{self.amr_loc[amr]}->{src}")
+                if self.corridor is None:
                     yield env.timeout(self._hours(self._dist(self.amr_loc[amr], src), c.AMR_SPEED_M_S))
-                    self._log(env.now, "AMR", amr, "AMR_MOVE_END", amr, "")
-                    self.amr_loc[amr] = src
-                t0 = env.now
-                xfer = self._t(c.AMR_TRANSFER_TIME, "transport")
-                self._log(t0, entity_type, entity_id, f"TRANSPORT_{segment}_START", amr, f"transfer={xfer:.9f}h", ref)
+                else:
+                    jam, jw = yield from self._travel(self.amr_loc[amr], src, c.AMR_SPEED_M_S, self._clock_delay)
+                    self._note_jam("AMR", amr, start, jam, jw)
+                self._log(env.now, "AMR", amr, "AMR_MOVE_END", amr, "")
+                self.amr_loc[amr] = src
+            t0 = env.now
+            xfer = self._t(c.AMR_TRANSFER_TIME, "transport")
+            self._log(t0, entity_type, entity_id, f"TRANSPORT_{segment}_START", amr, f"transfer={xfer:.9f}h", ref)
+            if self.corridor is None:
                 yield env.timeout(xfer + self._hours(self._dist(src, dst), c.AMR_SPEED_M_S) + xfer)
-                self._log(env.now, entity_type, entity_id, f"TRANSPORT_{segment}_END", amr, "", ref)
-                self.amr_loc[amr] = dst
-                n = len(ref) if isinstance(ref, (list, tuple)) else 1
-                self.amr_trips.append((amr, start, t0, env.now, o, d, n))
-                self.log.add_busy("amrs", start, env.now, self.cal.work_hours(start, env.now))
-            finally:
+            else:
+                yield env.timeout(xfer)
+                jam, jw = yield from self._travel(src, dst, c.AMR_SPEED_M_S, self._clock_delay)
+                self._note_jam("AMR", amr, t0, jam, jw)
+                yield env.timeout(xfer)
+            self._log(env.now, entity_type, entity_id, f"TRANSPORT_{segment}_END", amr, "", ref)
+            self.amr_loc[amr] = dst
+            n = len(ref) if isinstance(ref, (list, tuple)) else 1
+            self.amr_trips.append((amr, start, t0, env.now, o, d, n))
+            self.log.add_busy("amrs", start, env.now, self.cal.work_hours(start, env.now))
+            recharge = self._amr_use_battery(amr, env.now - start)
+        finally:
+            if recharge:                                   # 충전이 끝날 때까지 이 AMR 은 풀에 돌아가지 않음 (자리 req 도 계속 잡음)
+                env.process(self._amr_recharge(amr, req))
+            else:
                 free.append(amr)
+                self.res.amrs.release(req)
+
+    def _amr_use_battery(self, amr, active_h):
+        """AMR 이 active_h 시간 움직인 만큼 배터리를 쓰고, 충전하러 가야 하면 True. 배터리를 모델링하지 않으면 항상 False."""
+        if self.amr_battery is None:
+            return False
+        cap = float(self.cfg.AMR_BATTERY_ACTIVE_H)
+        self.amr_battery[amr] = max(0.0, self.amr_battery[amr] - active_h)
+        return self.amr_battery[amr] <= self.cfg.AMR_CHARGE_BELOW * cap + 1e-12
+
+    def _amr_recharge(self, amr, req):
+        """충전소(AMR_CHARGER 문 앞)로 빈 차 이동 -> 빈 만큼 비례해서 완충. 끝나면 AMR 을 풀에 돌려줌."""
+        c, env = self.cfg, self.env
+        cap = float(c.AMR_BATTERY_ACTIVE_H)
+        try:
+            dst = c.AMR_CHARGER + DOOR
+            if self.amr_loc[amr] != dst:
+                s = env.now
+                self._log(s, "AMR", amr, "AMR_MOVE_START", amr, f"{self.amr_loc[amr]}->{dst}")
+                hours = self._hours(self._dist(self.amr_loc[amr], dst), c.AMR_SPEED_M_S)
+                if self.corridor is None:
+                    yield env.timeout(hours)
+                else:
+                    jam, jw = yield from self._travel(self.amr_loc[amr], dst, c.AMR_SPEED_M_S, self._clock_delay)
+                    self._note_jam("AMR", amr, s, jam, jw)
+                self._log(env.now, "AMR", amr, "AMR_MOVE_END", amr, "")
+                self.amr_loc[amr] = dst
+                self.log.add_busy("amrs", s, env.now, self.cal.work_hours(s, env.now))
+                self.amr_battery[amr] = max(0.0, self.amr_battery[amr] - hours)
+            level = self.amr_battery[amr] / cap
+            t0 = env.now
+            self._log(t0, "AMR", amr, "AMR_CHARGE_START", amr, f"battery={level:.4f}")
+            yield env.timeout((1.0 - level) * float(c.AMR_FULL_CHARGE_H))
+            self._log(env.now, "AMR", amr, "AMR_CHARGE_END", amr, "")
+            self.amr_battery[amr] = cap
+            self.amr_charges.append((amr, t0, env.now, level))
+        finally:
+            self.res.amr_free.append(amr)
+            self.res.amrs.release(req)
 
     def _get_unit(self, pool_name, for_id="", prefer=None):
         """

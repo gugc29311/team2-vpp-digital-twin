@@ -62,6 +62,7 @@ _PROCESS = {
     "VPP_BUILD": "VPP Build",
     "PRINT_FAILED": "VPP Build",
     "PART_REMOVAL": "Part Removal",
+    "AMR_CHARGE": "Transport",                 # [v0.9.0] AMR 충전 (충전소 문 앞에서 완충까지)
     "WASHING": "Washing",
     "DRYING": "Washing",
     "EQUIPMENT_REPAIR": "VPP Build",           # [v0.7.4] 정비 인력의 수리 · PM. 실제 공정 열은 그 설비의 공정으로 기록

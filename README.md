@@ -1,7 +1,7 @@
 # Team 2 VPP Digital Twin
 
 ㈜링크솔루션 SLA 출력 공정(VPP)의 SimPy 디지털 트윈. 캡스톤디자인 Team 2.
-현재 **v0.8.5** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
+현재 **v0.9.0** ([CHANGELOG.md](CHANGELOG.md)). 공정 값은 모두 가정값이다 (`config/parameters.py`, 인터뷰 확인 필요는 ⚠️).
 
 ## 실행
 
@@ -86,6 +86,10 @@ python -m pytest -m slow                         # 가정값 회귀 테스트
   후공정 작업시간이 2배면 납기 −12%p, 3배면 후공정도 병목. 링크 카탈로그 출력 속도면 같은 바쁨에서 주문 2.2배, 후공정 54%이고
   T = 0 은 그대로 낫지만 긴급 먼저는 전체 납기를 약 4%p 잃는다. 건조(기본 30분)를 빼거나 2시간으로, 모델에 없는 레진 보충 · 눕혀 출력을
   넣거나 정비 인력을 0 · 2명으로 해도 결론은 같다 (`sensitivity`). 출력 속도 121 g/h 는 공개 범위 안 (`validity`).
+- **운반 · 복도 · 주문 수량** (v0.9.0, `python -m src.experiments.transport`, 30회 x 100주): AMR 1대 · 속도 0.3 m/s · 배터리 충전(AMR 1대, 배터리 2h, 완충 6h까지) ·
+  복도 혼잡(칸당 1명)을 따로 또는 한꺼번에 넣어도 납기는 기본과 ±1%p 안(CI ±3%p)이고 AMR 호출 대기는 평균 3분 이하라 결론이 같다.
+  주문 1건에 부품 1~4개(같은 부품 수)면 납기 67 → 47%: 주문은 모든 부품이 끝나야 끝나는데 납기 여유는 수량과 상관없이 같다고 가정했기 때문이다.
+  부품 수가 많은 주문의 납기를 어떻게 정하는지가 인터뷰 핵심 질문이다.
 - **한계**: Stress 는 정상상태까지 약 160주가 걸려 100주 결과가 실제보다 덜 붐빈다. 비교용으로만 쓴다 (`stability`, 300주).
 - **한계**: 충전률(층마다 굳히는 비율) 0.32 는 유효 스캔 속도와 함께 공개 g/h 에 맞춘 값이다. 대형 껍데기 부품은 더 낮을 수 있는데,
   0.2 까지는 결론이 같고 약 0.1 아래면 후공정이 프린터만큼 바빠져 인원 결론이 바뀐다 (`sensitivity --factors fill`).
@@ -135,7 +139,7 @@ config/             가정값
 src/model/          시뮬레이션 · 설정 · 주문 생성
 src/entities/       주문 · 부품 · 판      src/resources/  설비 · 작업자
 src/scheduler/      프린터 순서 규칙      src/analysis/   KPI · 용량
-src/experiments/    실험 · 프리셋         src/validation/ 교차 검증
+src/experiments/    실험 · 프리셋 (transport = 운반 · 복도 · 수량)         src/validation/ 교차 검증
 dashboard/          대시보드 · MES 콘솔 (3D: replay3d_gl.py = three.js, replay3d.py = Classic)
 tests/ · docs/      테스트 · 검증과 가정값 문서
 ```

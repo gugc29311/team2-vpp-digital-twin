@@ -146,6 +146,18 @@ def sample_part_geometry(cfg, ptype, rng):
     return sample(spec["width_mm"], rng), sample(spec["depth_mm"], rng), sample(spec["height_mm"], rng)
 
 
+def mean_order_quantity(quantity_spec, draws=20000, seed=0):
+    """
+    주문 1건의 평균 부품 수 [v0.9.0] = random_order 가 쓰는 규칙 max(1, round(분포 값)) 의 평균.
+    반올림 때문에 분포 평균과 조금 다를 수 있어(예: U(1,4) 는 2.5) 고정 시드로 뽑아 계산한다. 상수 분포는 바로 값.
+    """
+    import numpy as np
+    if quantity_spec[0] == "const":
+        return float(max(1, int(round(quantity_spec[1]))))
+    rng = np.random.default_rng(seed)
+    return float(np.mean([max(1, int(round(sample(quantity_spec, rng)))) for _ in range(draws)]))
+
+
 def random_order(idx, now, cfg, rng, cal):
     """
     random 모드 주문 1건.

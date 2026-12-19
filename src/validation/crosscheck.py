@@ -157,6 +157,8 @@ def _move_rows(res, t0):
     cfg, cal = res.cfg, res.calendar
     tol_s = 0.01 / 3600                                           # 0.01초
     shelf_m, shelf_sd = mean(cfg.SHELF_HANDLING_TIME), std(cfg.SHELF_HANDLING_TIME)
+    jam_w = {(x[1], x[2]): x[4] for x in getattr(res, "corridor_jams", [])}     # [v0.9.0] (사람, 이동 시작) -> 복도 대기 근무시간
+    jam_c = {(x[1], x[2]): x[3] for x in getattr(res, "corridor_jams", [])}     #   (AMR, 이동 시작) -> 복도 대기 달력시간
     bad = n = 0
     for w, s, e, task, ent, a, b, _ in worker_tasks(res):
         if e is None or s < t0 or a == b:
@@ -169,6 +171,8 @@ def _move_rows(res, t0):
             exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600 + shelf_m, tol_s + 3 * shelf_sd
         else:                                                    # 사람이 직접 운반 (worker 모드)
             exp, tol = d / (cfg.CARRY_SPEED_M_S * f) / 3600, tol_s
+        if task == "WALK":
+            exp += jam_w.get((w, s), 0.0)                            # 복도에서 기다린 시간은 이동시간에서 따로 봄
         n += 1
         bad += abs(cal.work_hours(s, e) - exp) > tol
     custom = ", ".join(f"{w} ×{o['speed']:g}" for w, o in sorted(cfg.WORKER_OVERRIDES.items())
@@ -182,7 +186,7 @@ def _move_rows(res, t0):
         for amr, s, e, task, ent, a, b, _, xfer in amr_tasks(res):
             if e is None or s < t0:
                 continue
-            exp = _distance(cfg, a, b) / cfg.AMR_SPEED_M_S / 3600 + 2 * xfer
+            exp = _distance(cfg, a, b) / cfg.AMR_SPEED_M_S / 3600 + 2 * xfer + jam_c.get((amr, s), 0.0)
             n += 1
             bad += abs((e - s) - exp) > tol_s
         rows.append(_row("AMR 이동시간 = 거리 ÷ 속도 + 적재·하역", f"{cfg.AMR_SPEED_M_S} m/s · {cfg.AMR_COUNT}대",

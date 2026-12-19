@@ -133,6 +133,8 @@ def amr_tasks(res):
         if not (e.resource or "").startswith("AMR"):
             continue
         task = base_name(e.event)
+        if task == "AMR_CHARGE":                                  # [v0.9.0] 충전은 이동이 아님 (amr_charges 로 따로 집계)
+            continue
         if e.event.endswith("_START"):
             a, b = move_endpoints(cfg, e.event, e.detail)
             xfer = float(e.detail.split("transfer=")[1].rstrip("h")) if "transfer=" in e.detail else 0.0

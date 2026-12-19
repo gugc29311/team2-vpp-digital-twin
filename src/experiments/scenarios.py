@@ -54,6 +54,21 @@ PRESETS = {
 }
 
 
+def with_order_quantity(cfg, quantity, keep_part_rate=True):
+    """
+    주문 1건에 부품 여러 개 [v0.9.0]: ORDER_QUANTITY 를 quantity (분포 튜플, 예: ("uniform", 1, 4)) 로 바꾼 복사본.
+    keep_part_rate=True 이면 도착률 λ 를 (예전 평균 부품 수 / 새 평균 부품 수) 배로 줄여 '들어오는 부품 수'(= 프린터 부하)를 그대로 둔다.
+    False 면 λ 는 그대로라 주문당 부품이 늘어난 만큼 공장이 더 바빠진다. 평균 부품 수 = max(1, round(분포 값)) 의 평균.
+    ⚠️ 주문당 부품 수 분포는 근거 없는 가정 (인터뷰: 한 주문이 보통 몇 개인가).
+    """
+    from src.model.order_source import mean_order_quantity
+    new = cfg.replace(ORDER_QUANTITY=quantity)
+    if keep_part_rate:
+        lam = cfg.arrival_rate_per_week * mean_order_quantity(cfg.ORDER_QUANTITY) / mean_order_quantity(quantity)
+        new = new.replace(ORDER_ARRIVAL_RATE_PER_WEEK=lam)
+    return new
+
+
 def apply_preset(cfg, name):
     """프리셋 적용한 SimConfig 복사본 (random 모드). 없는 이름은 KeyError."""
     if name not in PRESETS:

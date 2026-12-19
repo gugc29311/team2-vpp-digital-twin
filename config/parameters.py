@@ -328,6 +328,23 @@ AMR_COUNT = 2
 AMR_SPEED_M_S = 1.0                  # 복도 주행 속도
 AMR_TRANSFER_TIME = ("const", 15, "s")     # 선반에서 자동 적재 / 선반에 자동 하역 1회
 AMR_HOME = "Print Room"              # 시작 위치 (그 방 문 앞)
+# [v0.9.0] AMR 충전 ⚠️ 전부 가정값 (인터뷰: 배터리 용량 · 충전소 위치 · 충전 시간)
+#   None = 배터리를 모델링하지 않음 (예전 동작, 충전 없음). 숫자 = 완충으로 움직일 수 있는 시간 [h] (빈 차 이동 + 적재 + 주행 + 하역).
+#   운반을 끝냈을 때 남은 배터리가 AMR_CHARGE_BELOW 비율 이하면 AMR 은 충전소(AMR_CHARGER 방 문 앞)로 가서 완충한다.
+#   충전하는 동안 그 AMR 은 호출에 응하지 못한다. 충전 시간 = (빈 만큼 / 용량) x AMR_FULL_CHARGE_H.
+AMR_BATTERY_ACTIVE_H = None
+AMR_CHARGE_BELOW = 0.2
+AMR_FULL_CHARGE_H = 2.0
+AMR_CHARGER = "Print Room"
+
+# [v0.9.0] 복도 혼잡 (사람 + AMR) ⚠️ 전부 가정값 (인터뷰: 복도 폭 · AMR 이 사람 앞에서 서는지 · 추월 가능 여부)
+#   None = 혼잡 없음 (예전 동작: 복도를 지날 때 기다리는 일이 없음).
+#   숫자 = 복도를 CORRIDOR_SEGMENT_M 길이의 칸으로 나누고, 한 방향의 한 칸에 동시에 있을 수 있는 수 (사람 + AMR 합).
+#   칸이 차 있으면 다음 칸으로 못 들어가고 기다린다 (앞 사람 · AMR 을 못 추월). 반대 방향은 서로 막지 않음 (두 줄 통행).
+#   적용: AMR 의 빈 차 이동 · 운반 · 충전 이동, 사람의 빈손 걷기 (AMR 모드). 문 앞에 서 있는 것은 칸을 막지 않음.
+#   적용 안 함: TRANSPORT_MODE = "worker" 에서 사람이 짐 들고 복도를 지나는 이동 (작업 시간에 묶여 있음).
+CORRIDOR_LANE_CAPACITY = None
+CORRIDOR_SEGMENT_M = 2.5
 
 # 공정(명세서 8.1절) -> 방 이름. 이벤트 로그 location 열과 이동 거리(ROOM_DOOR_X_M)에 쓰임
 # ⚠️ 가정값 — 실제 공장 배치는 인터뷰 확인 필요

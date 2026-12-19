@@ -678,6 +678,15 @@ def page_equipment():
                          column_config={"Driving share (calendar)": st.column_config.ProgressColumn(
                              format="percent", min_value=0, max_value=1),
                              "Driving time (h)": st.column_config.NumberColumn(format="%.1f")})
+        k = s["kpis"]                                                    # [v0.9.0] 켠 경우만 키가 있음
+        if "amr_charges_per_week" in k:
+            note(f"AMR charging: {num(k['amr_charges_per_week'], '', 1)} charges / week, "
+                 f"{num(k['amr_charge_h_per_week'], ' h', 1)} per week on the charger. "
+                 f"Mean AMR call wait {num(k.get('amr_wait_h_mean', float('nan')) * 60, ' min', 2)}")
+        if "corridor_jams_per_week" in k:
+            note(f"Corridor: {num(k['corridor_jams_per_week'], '', 2)} waits / week, "
+                 f"{num(k['corridor_jam_h_per_week'] * 60, ' min', 1)} per week in total, "
+                 f"mean {num(k['corridor_jam_h_mean'] * 60, ' min', 2)} per wait")
 
 
 # ------------------------------------------------------------------ KPIs

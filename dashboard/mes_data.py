@@ -46,6 +46,9 @@ RUN_SECTIONS = (
     ("01 Orders", "Order arrivals, part mix and due dates", (
         dict(key="ORDER_ARRIVAL_RATE_PER_WEEK", label="Arrival rate λ (orders/week)", kind="opt_float", min=1.0,
              help="Leave unticked to use the scenario's rate"),
+        dict(key="ORDER_QUANTITY", label="Parts per order (fixed)", kind="const", min=1.0,
+             help="Each order splits into this many parts. Arrival rate λ is orders per week, so more parts per order "
+                  "at the same λ = a busier factory (scenarios.with_order_quantity lowers λ to keep the part rate)"),
         dict(key="URGENT_PROBABILITY", label="Urgent order share", kind="float", min=0.0, max=1.0, step=0.01),
         dict(key="PART_CATALOG", label="Part mix (share of orders by part type)", kind="shares",
              help="Part sizes per type are fixed in config/parameters.py (PART_CATALOG); here you change the mix"),
@@ -100,6 +103,15 @@ RUN_SECTIONS = (
         dict(key="WORKFORCE_MODE", label="Work assignment", kind="select", options=data.WORKFORCE_MODES),
         dict(key="TRANSPORT_MODE", label="Transport", kind="select", options=("amr", "worker")),
         dict(key="AMR_COUNT", label="AMRs", kind="int", min=1, max=10),
+        dict(key="AMR_BATTERY_ACTIVE_H", label="AMR battery (active hours per full charge)", kind="opt_float", min=0.1,
+             start=8.0, step=0.5, help="Unticked = no battery model (AMRs never charge). Assumed values, to confirm"),
+        dict(key="AMR_CHARGE_BELOW", label="AMR goes to charge below (battery share)", kind="float", min=0.0, max=0.9,
+             step=0.05, help="Only used when the battery model is on"),
+        dict(key="AMR_FULL_CHARGE_H", label="AMR full charge time (h, empty → full)", kind="float", min=0.1, max=48.0,
+             step=0.5, help="Only used when the battery model is on. Partial charges take proportionally less"),
+        dict(key="CORRIDOR_LANE_CAPACITY", label="Corridor: movers per 2.5 m cell per direction", kind="opt_int", min=1,
+             start=1, help="Unticked = no corridor congestion. Workers walking empty-handed and AMRs share the cells; "
+                           "a mover cannot overtake the one ahead"),
         dict(key="WALK_SPEED_M_S", label="Walking speed (m/s)", kind="float", min=0.1, max=3.0, step=0.1),
     )),
     ("C Failures", "Breakdowns and preventive maintenance", (

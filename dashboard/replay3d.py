@@ -294,8 +294,9 @@ def build_payload(states, frame_ms=400, speeds=DEFAULT_SPEEDS, tracks=None, layo
             else:
                 x, z = wpos.get(a_id, (0.0, 0.0)) if a_id in wpos else (0.0, 0.0)
             # 방 번호 = 복도: 모델의 AMR 은 복도를 따라 문 앞 사이만 오감 (1차원) -> 3D 경로도 복도 가운데 직선
-            adata.append([round(x, 3), round(z, 3), 1 if info["task"] else 0, rooms.index("Corridor"), info["task"] or "",
-                          mv_frac(info)])
+            chg = info.get("charge") is not None              # [v0.9.1] 충전 중 (3D: 파란 표시등)
+            adata.append([round(x, 3), round(z, 3), 1 if info["task"] and not chg else 0, rooms.index("Corridor"),
+                          info["task"] or "", mv_frac(info), 1 if chg else 0])
         if geo and len(adata) > 1:                             # [v0.8.3] 가까운 두 문(세척 · UV) 앞에서 AMR 끼리 겹치지 않게
             cg = geo[rooms.index("Corridor")]["box"]
             order = sorted(range(len(adata)), key=lambda j: adata[j][0])

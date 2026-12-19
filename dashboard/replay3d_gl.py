@@ -68,7 +68,7 @@ _TEMPLATE = r"""<!doctype html>
   .lb.r small { display:block; font-size:12px; font-weight:400; color:#6B7280; }
   .lb.r.hot small { color:#8A5200; font-weight:600; }
   .lb.p { color:#6B7280; font-size:12px; font-weight:500; text-shadow:0 0 3px #fff, 0 0 3px #fff; }
-  .lb.z { color:#9CA3AF; font-size:14px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
+  .lb.z { color:#7B8490; text-shadow:0 0 3px #fff, 0 0 3px #fff; font-size:14px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; }
   .lb.n { font-size:12px; font-weight:600; color:#3D434B; background:rgba(255,255,255,.9); border-radius:3px; padding:0 4px; }
   .panel { position:absolute; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
   #hud { top:10px; left:10px; padding:8px 12px; font-size:15px; } #hud .t { font-size:18px; font-weight:700; }
@@ -449,7 +449,7 @@ if (SITE) {
 D.rooms.forEach((r, i) => {
   const [x0, z0, x1, z1] = r.box;
   if (r.corridor) return;
-  const f = mesh(BOX, mat(PAL.floor || '#E4E7EB'), false);
+  const f = mesh(BOX, mat((PAL.roomTint || {})[r.key] || PAL.floor || '#E4E7EB'), false);
   f.scale.set(x1 - x0, 0.012, z1 - z0); f.position.set((x0 + x1) / 2, 0.008, (z0 + z1) / 2); f.receiveShadow = true;
   f.userData.tip = () => (cur.fa.r[i] || [])[3] || r.label; f.userData.prio = 0;
   world.add(f); pickRooms.push(f);
@@ -1109,20 +1109,47 @@ const WORKERS = D.workers.map((id, j) => {
   return { g, shirt, L, legL, legR };
 });
 // [v0.8.3] AMRs (transport robots) — low cart with a lamp, grey idle / dark when carrying
+const id_of = j => (D.amrs || [])[j];
 const AMRS = (D.amrs || []).map((id, j) => {
   const g = new THREE.Group();
+  // [v0.9.1] AMR look: low rounded-end chassis, roller top (lift table), front lidar + bumper, rear beacon mast, crate when carrying.
+  // front = +x. All parts share `body` (grey idle / dark when working) except the accessories.
   const body = own(C.idle, { r: 0.5 });
-  const base = mesh(BOX, body); base.scale.set(0.62, 0.26, 0.48); base.position.y = 0.17; g.add(base);
-  const top = mesh(BOX, mat('#E9ECEF', { r: 0.4 })); top.scale.set(0.56, 0.03, 0.42); top.position.y = 0.315; g.add(top);
-  for (const [dx, dz] of [[-0.24, -0.2], [0.24, -0.2], [-0.24, 0.2], [0.24, 0.2]]) {
-    const w = mesh(CYL, mat('#2B3036')); w.scale.set(0.09, 0.05, 0.09); w.rotation.x = Math.PI / 2; w.position.set(dx, 0.05, dz); g.add(w); }
-  const lamp = mesh(SPH, own('#9AA1AA')); lamp.scale.setScalar(0.06); lamp.position.set(0.24, 0.36, 0); g.add(lamp);
+  const mid = mesh(BOX, body); mid.scale.set(0.16, 0.15, 0.46); mid.position.y = 0.14; g.add(mid);
+  for (const sx of [-1, 1]) { const cap = mesh(CYL, body); cap.scale.set(0.46, 0.15, 0.46); cap.position.set(sx * 0.08, 0.14, 0); g.add(cap); }
+  const skirt = mesh(BOX, mat('#2B3036')); skirt.scale.set(0.62, 0.035, 0.44); skirt.position.y = 0.04; g.add(skirt);
+  const deck = mesh(BOX, mat('#D9DDE2', { r: 0.4 })); deck.scale.set(0.4, 0.025, 0.36); deck.position.y = 0.2275; g.add(deck);
+  for (let k = -2; k <= 2; k++) { const rl = mesh(CYL, mat('#8A929C', { m: 0.5, r: 0.4 })); rl.scale.set(0.03, 0.32, 0.03);
+    rl.rotation.x = Math.PI / 2; rl.position.set(k * 0.075, 0.25, 0); g.add(rl); }                    // conveyor rollers
+  const bump = mesh(BOX, mat('#F2B800')); bump.scale.set(0.03, 0.05, 0.26); bump.position.set(0.305, 0.09, 0); g.add(bump);
+  const lidar = mesh(CYL, mat('#1F2328')); lidar.scale.set(0.1, 0.06, 0.1); lidar.position.set(0.22, 0.255, 0); g.add(lidar);
+  const lens = mesh(CYL, mat('#E5484D')); lens.scale.set(0.103, 0.012, 0.103); lens.position.set(0.22, 0.262, 0); g.add(lens);
+  for (const [dx, dz] of [[-0.2, -0.19], [0.2, -0.19], [-0.2, 0.19], [0.2, 0.19]]) {
+    const w = mesh(CYL, mat('#2B3036')); w.scale.set(0.1, 0.05, 0.1); w.rotation.x = Math.PI / 2; w.position.set(dx, 0.05, dz); g.add(w); }
+  const mast = mesh(CYL, mat('#2B3036')); mast.scale.set(0.02, 0.16, 0.02); mast.position.set(-0.22, 0.3, 0); g.add(mast);
+  const lamp = mesh(SPH, own('#9AA1AA')); lamp.scale.setScalar(0.06); lamp.position.set(-0.22, 0.4, 0); g.add(lamp);
+  const haloMat = new THREE.MeshBasicMaterial({ color: '#3B6FD8', transparent: true, opacity: 0.35, depthWrite: false });
+  const halo = mesh(CYL, haloMat, false); halo.scale.set(1.15, 0.01, 1.15); halo.position.y = 0.014; halo.visible = false; g.add(halo);   // charging glow
+  const load = new THREE.Group(); load.visible = false; g.add(load);                                  // crate shown while carrying
+  const crate = mesh(BOX, mat(ORDER_WAIT, { r: 0.7 })); crate.scale.set(0.34, 0.15, 0.28); crate.position.y = 0.315; load.add(crate);
+  const strap = mesh(BOX, mat('#7A5A3A')); strap.scale.set(0.05, 0.155, 0.285); strap.position.y = 0.315; load.add(strap);
   world.add(g);
   const hit = mesh(BOX, new THREE.MeshBasicMaterial({ visible: false }), false); hit.scale.set(0.7, 0.5, 0.6); hit.position.y = 0.25; g.add(hit);
   hit.userData.tip = () => `<b>${id}</b> · ${((cur.fa.a || [])[j] || [])[4] || 'parked (no task)'}`; hit.userData.prio = 3; pick.push(hit);
   const L = label('p', id, 0, 0, 0);
-  return { g, body, lamp, L };
+  return { g, body, lamp, load, halo, haloMat, L };
 });
+// [v0.9.1] charging pad on the corridor floor in front of the Print Room door (where AMRs charge): blue pad + label
+(() => {
+  const ri = D.rooms.findIndex(r => r.key === 'Print Room'), gx = GEO && GEO[ri] && GEO[ri].doorX;
+  if (!AMRS.length || ri < 0 || gx == null) return;
+  const pad = mesh(BOX, mat('#BFD3F5'), false); pad.scale.set(Math.max(1.3, 0.75 * AMRS.length + 0.5), 0.012, 0.66);
+  pad.position.set(gx, 0.02, CORRIDOR_Z0 + 0.24); pad.receiveShadow = true; world.add(pad);
+  const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(pad.scale.x, 0.001, pad.scale.z)),
+                                      new THREE.LineBasicMaterial({ color: 0x3B6FD8 }));
+  edge.position.copy(pad.position); edge.position.y = 0.03; world.add(edge);
+  label('n', '⚡ AMR charger', gx, 0.05, CORRIDOR_Z0 + 0.7);
+})();
 const MAX_ORDERS = 900, OS = 0.13, OGAP = 0.18;
 const orders = new THREE.InstancedMesh(BOX, new THREE.MeshStandardMaterial({ roughness: 0.6 }), MAX_ORDERS);
 orders.castShadow = true; orders.receiveShadow = true; orders.count = 0; orders.frustumCulled = false; world.add(orders);
@@ -1189,9 +1216,16 @@ function update(ts) {
     if (!A) { m.g.visible = false; m.L.show = false; return; }
     const [x, z] = moverPos(A, B, a);
     m.g.visible = true; m.L.show = true; m.g.position.set(x, 0, z);
-    const busy = A[2] === 1;
+    const busy = A[2] === 1, chg = A[6] === 1;
     m.body.color.set(busy ? WORKER_BUSY : C.idle);
-    m.lamp.material.color.set(busy ? '#E9ECEF' : '#9AA1AA');
+    m.lamp.material.color.set(chg ? '#3B6FD8' : (busy ? '#E9ECEF' : '#9AA1AA'));
+    m.load.visible = busy && /^transport/i.test(A[4] || '');                                   // loaded trip only
+    m.halo.visible = chg; m.haloMat.opacity = 0.3 + 0.15 * Math.sin(performance.now() / 220); m.L.prio = chg ? 4 : 1;   // charging: glow + label always shown
+    m.lamp.scale.setScalar(chg ? 0.075 + 0.025 * Math.sin(performance.now() / 220) : 0.06);   // charging: blue, pulsing
+    if (m.chg !== chg) { m.chg = chg; m.L.el.innerHTML = chg ? `${id_of(j)} ⚡ charging` : id_of(j); }
+    const dx = x - (m.px === undefined ? x : m.px); m.px = x;                                 // face the driving direction
+    if (Math.abs(dx) > 1e-4) m.want = dx > 0 ? 0 : Math.PI;
+    if (m.want !== undefined) { let d = m.want - m.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.g.rotation.y += d * 0.25; }
     m.L.p.set(x, 0.55, z);
   });
   if (i !== lastFrame) {
@@ -1209,8 +1243,8 @@ function update(ts) {
 }
 
 // ---------------------------------------------------------------- ④ camera · controls · tooltip
-const HOME = SITE ? { az: -0.62, el: 0.74, dist: 29, tx: CX, ty: 0, tz: CZ } : { az: -0.32, el: 0.86, dist: 18.5, tx: CX, ty: 0, tz: CZ };
-const TOP = { az: 0, el: 1.53, dist: SITE ? 27 : 19.5, tx: CX, ty: 0, tz: CZ };
+const HOME = SITE ? { az: -0.62, el: 0.8, dist: 24, tx: CX, ty: 0, tz: CZ } : { az: -0.32, el: 0.86, dist: 18.5, tx: CX, ty: 0, tz: CZ };
+const TOP = { az: 0, el: 1.53, dist: SITE ? 23 : 19.5, tx: CX, ty: 0, tz: CZ };
 const SLA = (() => {
   const s = SIM.find(q => q.t && /sl\d/.test(q.e.type || '')) || SIM[0];
   if (!s) return null;
@@ -1353,7 +1387,7 @@ slider.oninput = () => { playhead = +slider.value; lastTs = null; };
 document.getElementById('play').onclick = () => setPlaying(!playing);
 document.getElementById('legend').innerHTML = ['Running', 'Setup', 'Idle', 'Blocked', 'Down', 'Maintenance']
   .map(k => `<span><i style="background:${LED[k]};border:1px solid #B9BFC6"></i>${k.toLowerCase()}</span>`).join('') +
-  `<span><i style="background:${WORKER_BUSY};border-radius:50%"></i>worker busy</span><span><i style="background:${ORDER_WORK}"></i>order in work</span><span><i style="background:${ORDER_WAIT}"></i>order waiting</span>`;
+  (AMRS.length ? `<span><i style="background:#3B6FD8;border-radius:50%"></i>AMR charging</span>` : '') + `<span><i style="background:${WORKER_BUSY};border-radius:50%"></i>worker busy</span><span><i style="background:${ORDER_WORK}"></i>order in work</span><span><i style="background:${ORDER_WAIT}"></i>order waiting</span>`;
 
 // labels: project to screen; hide behind the camera, off screen, or where a more important label already is
 const V = new THREE.Vector3();
@@ -1372,7 +1406,7 @@ function drawLabels() {
   const placed = [];
   for (const L of vis) {
     const r = [L.x - L.w / 2, L.y - L.h, L.x + L.w / 2, L.y];
-    if (L.prio > 0 && placed.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) { L.el.style.display = 'none'; continue; }
+    if (placed.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) { L.el.style.display = 'none'; continue; }
     if (L.prio > 0) placed.push(r);
     L.el.style.transform = `translate(${L.x.toFixed(1)}px, ${L.y.toFixed(1)}px) translate(-50%, -100%)`;
   }

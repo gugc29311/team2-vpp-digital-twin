@@ -375,6 +375,7 @@ def replay_states(res, times):
               for a in amr_ids}
     loc = res.cfg.LOCATIONS
     role_of = {w: role for role, ids in res.workers.items() for w in ids}
+    charges = getattr(res, "amr_charges", None) or []      # [v0.9.1] (AMR, 충전 시작, 끝, 충전 전 배터리) — 3D 충전 표시
     out = []
     for t in times:
         st = state_at(res, t)
@@ -410,7 +411,10 @@ def replay_states(res, times):
         for a in amr_ids:
             room, mv = a_track[a][k_t]
             job = next((j for s, e, j in a_jobs[a] if s <= t + 1e-9 and (e is None or t < e)), None)
-            amrs[a] = {"room": room, "task": job, "mv": mv, "door": True}
+            lvl = next((l for a2, s, e, l in charges if a2 == a and s <= t + 1e-9 < e), None)
+            if lvl is not None:
+                job = f"Charging (battery {lvl:.0%} at start)"
+            amrs[a] = {"room": room, "task": job, "mv": mv, "door": True, "charge": lvl}
         out.append({
             "t": t, "label": en_time(st["label"]), "wip": st["wip"],
             # [v0.8.3] 완료 = 측정 시작(워밍업 끝) 뒤 출하 (Status · KPIs 와 같음. 워밍업이 없으면 예전과 같음)

@@ -186,6 +186,8 @@ def random_order(idx, now, cfg, rng, cal):
     urgent = cfg.URGENT_PROBABILITY > 0 and rng.random() < cfg.URGENT_PROBABILITY
     slack = sample(cfg.DUE_DATE_SLACK_URGENT if urgent else cfg.DUE_DATE_SLACK_NORMAL, rng)
     qty = max(1, int(round(sample(cfg.ORDER_QUANTITY, rng))))
+    if cfg.DUE_DATE_SLACK_PER_EXTRA_PART_H is not None:     # [v0.9.1] 부품이 많은 주문은 납기 여유도 더 줌 (난수를 안 씀 -> 순서 불변)
+        slack += cfg.DUE_DATE_SLACK_PER_EXTRA_PART_H * (qty - 1)
     return Order(
         order_id=f"R{idx:06d}", product_id=product, arrival_time=now, quantity=qty, material=material,
         due_date=cal.add_work_hours(now, slack), priority="URGENT" if urgent else "NORMAL",

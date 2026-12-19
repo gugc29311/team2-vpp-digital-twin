@@ -189,3 +189,46 @@ def test_transport_experiment_runs_and_base_matches_defaults():
     by = {r["config"]: r for r in rows}
     assert by["base"]["amr_charge_h_per_week"] != by["base"]["amr_charge_h_per_week"]     # 꺼진 기능 KPI = NaN (표에 –)
     assert by["charge_hard"]["amr_charge_h_per_week"] > 0 and 0 <= by["base"]["on_time_all"] <= 1
+
+
+# ---------------------------------------------------------------- [v0.9.1] 부품 수에 따른 납기 여유
+def test_due_slack_per_extra_part_default_off_and_validated():
+    base = SimConfig.from_parameters()
+    assert base.DUE_DATE_SLACK_PER_EXTRA_PART_H is None
+    assert base.replace(DUE_DATE_SLACK_PER_EXTRA_PART_H=8.0).DUE_DATE_SLACK_PER_EXTRA_PART_H == 8.0
+    for bad in (-1.0, "8", True):
+        with pytest.raises(ValueError):
+            base.replace(DUE_DATE_SLACK_PER_EXTRA_PART_H=bad)
+
+
+def test_due_slack_per_extra_part_shifts_due_dates_only():
+    """같은 시드: 주문 도착 · 부품 수 · 우선순위는 그대로, 납기만 (부품 수 - 1) x 값 근무시간 만큼 뒤로."""
+    from src.model.simulation import VPPSimulation
+    base = SimConfig.from_parameters().replace(ORDER_SOURCE="random", ORDER_QUANTITY=("uniform", 1, 4),
+                                               SIMULATION_TIME=SimConfig.from_parameters().WARMUP_TIME + 3 * 168)
+    a = VPPSimulation(base).run()
+    b = VPPSimulation(base.replace(DUE_DATE_SLACK_PER_EXTRA_PART_H=8.0)).run()
+    oa = {o.order_id: o for o in a.orders}
+    n_multi = 0
+    for o in b.orders:
+        x = oa[o.order_id]
+        assert (o.arrival_time, o.quantity, o.priority) == (x.arrival_time, x.quantity, x.priority)
+        if o.quantity == 1:
+            assert o.due_date == pytest.approx(x.due_date)
+        else:
+            n_multi += 1
+            assert o.due_date > x.due_date
+    assert n_multi > 0
+
+
+def test_mes_run_screen_charging_demo_button():
+    """[v0.9.1] Run 화면의 '⚡ Charging demo' 버튼 = 배터리 0.1 h 로 실행 -> Status 로 이동."""
+    from streamlit.testing.v1 import AppTest
+    import os
+    app = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dashboard", "mes_app.py")
+    at = AppTest.from_file(app, default_timeout=240)
+    at.session_state["mes_nav"] = "Run"
+    at.run()
+    [b for b in at.button if "Charging demo" in b.label][0].click().run()
+    assert not at.exception
+    assert dict(at.session_state["mes_params"][4])["AMR_BATTERY_ACTIVE_H"] == 0.1

@@ -54,6 +54,9 @@ PALETTE_3D = {
     "ledGlow": {"Down": "rgba(198,40,40,.95)", "Maintenance": "rgba(59,111,216,.85)", "Blocked": "rgba(242,169,0,.9)"},
     "states": MES_STATE_COLORS,
     "floor": "#E4E7EB", "floorLine": "rgba(90,98,112,.45)",
+    # [v0.9.1] soft per-room floor tints (zone label colours stay grey; machine state colours unchanged)
+    "roomTint": {"Print Room": "#D3E6EA", "Wash Room": "#D9E4F4", "UV Room": "#E4DAF1", "Post-processing Room": "#F2E7CF",
+                 "Inspection Room": "#DAEAD5", "Packing Room": "#F3DED4"},
     "workerBusy": RUN, "orderWork": INK2, "orderWait": WAIT,
 }
 
@@ -127,7 +130,21 @@ MES_CSS = """
   .stApp [data-testid="stWidgetLabel"] { margin-bottom:4px; }
   .mes-group { font-size:15px; font-weight:500; color:var(--mes-ink); line-height:1.45; margin:10px 0 6px; }
   .mes-card.alert { box-shadow:inset 0 0 0 1.5px var(--mes-alert), var(--mes-shadow); }
+  /* [v0.9.1] polish: card hover, tile accents, tabular numbers */
+  .mes-kpi, .mes-card { transition:box-shadow .15s ease, transform .15s ease; }
+  .mes-kpi:hover, .mes-card:hover { box-shadow:0 4px 14px rgba(16,24,40,.10); transform:translateY(-1px); }
+  .mes-kpi { border-left:3px solid transparent; }
+  .mes-kpi.bad { border-left-color:var(--mes-down); } .mes-kpi.warn { border-left-color:var(--mes-alert); }
+  .mes-kpi .v, .mes-card .big { font-variant-numeric:tabular-nums; }
+  .mes-kpis.hero { grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); margin:4px 0 10px; }
+  .mes-kpis.hero .mes-kpi .v { font-size:32px; }
+  .mes-section { font-size:12px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--mes-muted);
+                 margin:14px 0 6px; }
+  .mes-chip { display:inline-block; font-size:13px; padding:3px 11px; border-radius:12px; background:#E5E7EB; color:var(--mes-ink); }
+  .mes-chip.warn { background:#FFF3D6; color:var(--mes-alert-ink); }
+  .mes-chip.bad { background:#FBE9E9; color:var(--mes-down); }
 </style>
+
 """
 
 
@@ -148,14 +165,26 @@ def topbar_html(run_items, end_label, warn=None):
             f'<div class="clock"><div class="d">Simulation ends · {_esc(day)}</div><div class="t">{_esc(clock)}</div></div></div>')
 
 
-def kpi_tiles(items):
+PRESENT_CSS = """
+<style>
+  /* [v0.9.1] presentation mode: bigger type, no help text / export / expanders */
+  .mes-note, [data-testid="stExpander"], .st-key-kpi_export, .stDownloadButton { display:none !important; }
+  .stApp h4 { font-size:24px; }
+  .mes-kpi .v { font-size:40px !important; } .mes-kpi .l { font-size:16px; } .mes-kpi .n { font-size:14px; }
+  .mes-top .kv b { font-size:17px; } .mes-top .brand { font-size:17px; }
+  .block-container { padding-left:2.5rem; padding-right:2.5rem; }
+</style>
+"""
+
+
+def kpi_tiles(items, hero=False):
     """[(이름, 값 문자열, 설명, 'bad'|'warn'|'')] -> 타일 줄 HTML. 좋은 값은 색 없이 (Going Gray)."""
     out = []
     for label, value, note, tone in items:
         tone = tone if tone in ("bad", "warn") else ""
         out.append(f'<div class="mes-kpi {tone}"><div class="v">{_esc(value)}</div><div class="l">{_esc(label)}</div>'
                    f'<div class="n">{_esc(note)}</div></div>')
-    return f'<div class="mes-kpis">{"".join(out)}</div>'
+    return f'<div class="mes-kpis{" hero" if hero else ""}">{"".join(out)}</div>'
 
 
 def route_html(route, done_upto, current):

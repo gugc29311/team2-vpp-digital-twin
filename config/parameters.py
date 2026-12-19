@@ -63,6 +63,7 @@ ORDER_ARRIVAL_RATE_PER_WEEK = None   # None = SCENARIO 값 사용. 숫자를 넣
 # 도착간격 = Exp(평균 = 주당 근무시간 / λ) — 근무시간에만 도착 (random 모드)
 
 ORDER_QUANTITY = ("const", 1)                      # 주문 1건 = 부품 1개 ⚠️
+DUE_DATE_SLACK_PER_EXTRA_PART_H = None            # [v0.9.1] None = 납기 여유가 부품 수와 무관. 숫자 = 추가 부품 1개당 근무시간만큼 납기를 늘림 ⚠️ (인터뷰: 큰 주문의 납기)
 # 예전 소형 부품 가정 (PART_CATALOG = None 일 때만 사용). 2026-12-14 부터 기본은 아래 PART_CATALOG
 ORDER_AREA_MM2 = ("uniform", 400, 1600)            # 부품 바닥 면적 (20×20–40×40 mm)
 ORDER_HEIGHT_MM = ("tri", 20, 40, 80)              # 부품 높이

@@ -279,6 +279,12 @@ def _feed_text(e, orders):
         return "print", f"{e.resource} started printing {ent}"
     if ev == "VPP_BUILD_END":
         return "print", f"{e.resource} finished {ent}"
+    if ev == "AMR_CHARGE_START":                        # [v0.9.1] 클릭하면 충전 시작 시각으로 이동
+        try:
+            lvl = f" (battery {float((e.detail or '').split('battery=')[1].split()[0]):.0%})"
+        except (IndexError, ValueError):
+            lvl = ""
+        return "pm", f"{e.resource} charging started{lvl}"
     if ev == "INSPECTION_FAILED":
         return "fail", f"Part {ent} failed inspection → reprint"
     if e.entity_type == "MACHINE":

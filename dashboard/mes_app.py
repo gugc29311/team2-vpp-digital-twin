@@ -41,7 +41,7 @@ import streamlit.components.v1 as components
 from dashboard import data
 from dashboard import mes_data as M
 from dashboard.i18n import STAGE_EN, fmt_time
-from dashboard.mes_console import (CHART, MES_CSS, MES_STATE_COLORS, MES_STATE_INK, console_html, grid_svg, kpi_tiles,
+from dashboard.mes_console import (CHART, MES_CSS, PRESENT_CSS, MES_STATE_COLORS, MES_STATE_INK, console_html, grid_svg, kpi_tiles,
                                    plan_payload, plate_legend_html, plate_svg, route_html, topbar_html)
 from dashboard.replay3d import load_layout
 from src.analysis.kpi import ORDER_STAGES
@@ -72,7 +72,7 @@ def get_summary(params):
 
 
 @st.cache_data(show_spinner="Building the factory console...", max_entries=12)
-def get_console(params, step_min):
+def get_console(params, step_min, _cache_rev="0.9.1-charge-feed"):   # [v0.9.1] 값을 올리면 예전 캐시(충전 표시 없는 프레임)를 버림
     res = get_res(params)
     times = data.replay_times_all(step_min, res.end_time, start=M.measure_start(res))   # [v0.8.3] 워밍업 뒤부터
     states = data.replay_states(res, times)
@@ -267,7 +267,14 @@ if "mes_nav" not in st.session_state:
     st.session_state["mes_nav"] = q if q in PAGES else "Status"
 
 st.markdown(topbar_html(run_text(params, res), fmt_time(res.end_time), warn=ASSUMPTION_NOTE), unsafe_allow_html=True)
-page = st.segmented_control("Menu", PAGES, key="mes_nav", label_visibility="collapsed")
+nav_col, present_col = st.columns([7, 1.2], vertical_alignment="center")
+with nav_col:
+    page = st.segmented_control("Menu", PAGES, key="mes_nav", label_visibility="collapsed")
+with present_col:
+    present = st.toggle("Presentation", key="mes_present",
+                        help="Bigger numbers; hides help text, export buttons and option panels (for screenshots / slides)")
+if present:
+    st.markdown(PRESENT_CSS, unsafe_allow_html=True)
 if page is None:                                         # 같은 메뉴를 다시 눌러 선택이 풀린 경우
     page = st.session_state.get("_last_page", "Status")
 st.session_state["_last_page"] = page
@@ -402,6 +409,14 @@ def page_status():
     if not frames:
         st.info("No simulated period to show.")
         return
+    sm = get_summary(params)
+    kk = sm["kpis"]
+    st.markdown(kpi_tiles([
+        ("On-time rate", pct(kk["on_time_all"]), f"urgent {pct(kk['on_time_urgent'])}", tone_rate(kk["on_time_all"])),
+        ("Throughput", num(kk["throughput_per_week"], "", 0), "orders shipped / week", ""),
+        ("Mean lead time", *lead_text(kk), ""),
+        ("Printer load ρ", pct(kk["printer_rho"]), "≥ 70% critical zone", tone_rho(kk["printer_rho"])),
+    ], hero=True), unsafe_allow_html=True)
     stage_names = [name for _, name, _ in M.STAGES]
     units = [u.name for u in res.units]
     components.html(console_html(frames, feed, states3d, stage_names, units, height=820,
@@ -737,8 +752,40 @@ def page_kpis():
             fig.update_xaxes(title="Day", dtick=1)
             fig.update_yaxes(gridcolor="rgba(0,0,0,0.07)", rangemode="tozero")
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    st.markdown("#### Resources")
+    c3, c4 = st.columns(2)
     rt = s["resources"]
+    with c3:
+        st.markdown("#### Load by resource")
+        if not rt.empty and "Bottleneck metric" in rt.columns:
+            r = rt.sort_values("Bottleneck metric")
+            vals = [float(v) for v in r["Bottleneck metric"]]
+            names = [data.RESOURCE_LABELS.get(x, x) for x in r["resource"]]
+            cols = ["#DC2626" if v >= 0.70 else ("#F2A900" if v >= 0.50 else CHART["main"]) for v in vals]
+            fig = go.Figure(go.Bar(y=names, x=vals, orientation="h", marker=dict(color=cols),
+                                   text=[f"{v:.0%}" for v in vals], textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{y}: %{x:.1%}<extra></extra>"))
+            for xv in (0.5, 0.7):
+                fig.add_vline(x=xv, line=dict(color=CHART["line"], width=1, dash="dot"))
+            fig.update_layout(**PLOT_LAYOUT, height=max(240, 30 * len(names) + 60), margin=dict(l=10, r=40, t=10, b=10),
+                              showlegend=False)
+            fig.update_xaxes(tickformat=".0%", range=[0, max(1.0, max(vals) + 0.1)], gridcolor="rgba(0,0,0,0.07)")
+            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    with c4:
+        st.markdown("#### On-time rate vs screen goal")
+        names = ["All orders", "Normal", "Urgent"]
+        vals = [k["on_time_all"], k["on_time_normal"], k["on_time_urgent"]]
+        if all(v is not None and v == v for v in vals):
+            cols = ["#DC2626" if v < M.ON_TIME_WARN else ("#F2A900" if v < M.ON_TIME_GOOD else CHART["main"]) for v in vals]
+            fig = go.Figure(go.Bar(x=names, y=vals, marker=dict(color=cols), text=[f"{v:.0%}" for v in vals],
+                                   textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{x}: %{y:.1%}<extra></extra>"))
+            fig.add_hline(y=M.ON_TIME_GOOD, line=dict(color=CHART["line"], width=1, dash="dot"),
+                          annotation_text=f"goal {M.ON_TIME_GOOD:.0%}", annotation_position="top left")
+            fig.update_layout(**PLOT_LAYOUT, height=max(240, 30 * len(rt) + 60), margin=dict(l=10, r=10, t=20, b=10),
+                              showlegend=False)
+            fig.update_yaxes(tickformat=".0%", range=[0, 1.1], gridcolor="rgba(0,0,0,0.07)")
+            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.markdown("#### Resources")
     st.dataframe(rt, hide_index=True, width="stretch", column_order=[c for c in rt.columns if c != "resource"],
                  column_config={"Utilization": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
                                 "Bottleneck metric": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
@@ -1036,8 +1083,19 @@ def page_run():
     overrides = M.changed_overrides(values, new_scenario)
     new_params = (new_scenario, int(new_weeks), int(new_seed), new_rule, overrides)
     pending = new_params != params
-    b1, b2, b3 = st.columns([1, 1, 3])
+    b1, b2, b_demo, b3 = st.columns([1, 1, 1.3, 2.7])
     go_run = b1.button("▶ Run simulation", type="primary", width="stretch")
+    if b_demo.button("⚡ Charging demo", width="stretch",
+                     help="Runs with AMR battery = 0.1 h so that AMRs charge several times (the default AMRs barely work, "
+                          "so they never need charging). Then open Status → Events and click an 'AMR charging started' row."):
+        demo = dict(overrides)
+        demo["AMR_BATTERY_ACTIVE_H"] = 0.1
+        for key in list(st.session_state):
+            if key.startswith("run_"):
+                del st.session_state[key]
+        st.session_state["mes_params"] = (new_scenario, int(new_weeks), int(new_seed), new_rule, tuple(demo.items()))
+        st.session_state["_goto"] = "Status"
+        st.rerun()
     if b2.button("Reset to defaults", width="stretch"):
         for key in list(st.session_state):
             if key.startswith("run_"):

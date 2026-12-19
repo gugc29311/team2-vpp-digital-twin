@@ -21,6 +21,7 @@ parameters.py 는 고치지 않음 — 설정 덮어쓰기(replace)만 사용. �
   jam1_slow  복도 혼잡 1명 + AMR 4대 · 0.3 m/s (복도에 AMR 이 오래 머무는 설정)
   qty_1_4    주문당 부품 1~4개 (들어오는 부품 수는 그대로: λ 를 평균 수량으로 나눔)
   qty_1_4_busy  주문당 부품 1~4개, λ 는 그대로 (부품이 평균 2.5배 -> 과부하)
+  qty_slack8 / 16 / 32  qty_1_4 + 추가 부품 1개당 납기 여유 근무시간 8 / 16 / 32 h [v0.9.1]
   worst      amr1 + amr_slow + charge_hard + jam1 한꺼번에
 """
 import argparse
@@ -44,6 +45,10 @@ CONFIGS = {
     "jam1_slow": dict(CORRIDOR_LANE_CAPACITY=1, AMR_COUNT=4, AMR_SPEED_M_S=0.3),
     "qty_1_4": dict(QUANTITY=("uniform", 1, 4)),
     "qty_1_4_busy": dict(QUANTITY=("uniform", 1, 4), KEEP_PART_RATE=False),
+    # [v0.9.1] 부품이 많은 주문은 납기 여유도 늘림 (추가 부품 1개당 근무시간 8 / 16 / 32 h)
+    "qty_slack8": dict(QUANTITY=("uniform", 1, 4), DUE_DATE_SLACK_PER_EXTRA_PART_H=8.0),
+    "qty_slack16": dict(QUANTITY=("uniform", 1, 4), DUE_DATE_SLACK_PER_EXTRA_PART_H=16.0),
+    "qty_slack32": dict(QUANTITY=("uniform", 1, 4), DUE_DATE_SLACK_PER_EXTRA_PART_H=32.0),
     "worst": dict(AMR_COUNT=1, AMR_SPEED_M_S=0.5, AMR_BATTERY_ACTIVE_H=2.0, AMR_CHARGE_BELOW=0.3,
                   AMR_FULL_CHARGE_H=6.0, CORRIDOR_LANE_CAPACITY=1),
 }

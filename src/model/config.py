@@ -47,7 +47,8 @@ DEFAULTS = {"URGENT_BATCH_MAX_WAIT_TIME": None, "SPARE_BUILD_PLATFORMS": None, "
             # [v0.9.0] 없으면 예전 동작: AMR 배터리 무한 (충전 없음)
             "AMR_BATTERY_ACTIVE_H": None, "AMR_CHARGE_BELOW": 0.2, "AMR_FULL_CHARGE_H": 2.0, "AMR_CHARGER": "Print Room",
             # [v0.9.0] 없으면 예전 동작: 복도 혼잡 없음
-            "CORRIDOR_LANE_CAPACITY": None, "CORRIDOR_SEGMENT_M": 2.5}
+            "CORRIDOR_LANE_CAPACITY": None, "CORRIDOR_SEGMENT_M": 2.5,
+            "DUE_DATE_SLACK_PER_EXTRA_PART_H": None}                                          # [v0.9.1] None = 납기 여유가 수량과 무관 (예전)                      # [v0.7.4] None = 세척액 사용량(L) 계산 안 함
 _DIST_KINDS = {"const", "tri", "uniform", "exp"}
 _STAFF_KEYS = {"JOB_ASSIGNMENT_WORKER_COUNT", "POST_PROCESS_WORKER_COUNT", "QUALITY_INSPECTOR_COUNT"}
 _EQUIP_KEYS = {"mtbf", "repair", "pm_every", "pm", "pm_offsets"}
@@ -226,6 +227,9 @@ class SimConfig:
                     raise ValueError("AMR_FULL_CHARGE_H 는 양수 [h]")
                 if v["AMR_CHARGER"] not in v["ROOM_DOOR_X_M"]:
                     raise ValueError("AMR_CHARGER 는 ROOM_DOOR_X_M 의 방 이름")
+        extra = v["DUE_DATE_SLACK_PER_EXTRA_PART_H"]                   # [v0.9.1] 주문 부품 수에 따라 납기 늘리기
+        if extra is not None and (isinstance(extra, bool) or not isinstance(extra, (int, float)) or extra < 0):
+            raise ValueError("DUE_DATE_SLACK_PER_EXTRA_PART_H 는 None 또는 0 이상의 숫자 (근무시간)")
         if v["CORRIDOR_LANE_CAPACITY"] is not None:                    # [v0.9.0] 복도 혼잡
             n = v["CORRIDOR_LANE_CAPACITY"]
             if isinstance(n, bool) or not isinstance(n, int) or n < 1:
